@@ -56,4 +56,16 @@ make test-db               # unit + database tests
 
 ## Results
 
-_Filled in after milestone M2 (retrieval and answer quality) and M5 (latency, model sizes)._
+Golden set: 45 questions, 92 atomic facts, graded by a local judge (`gemma3:12b`). Hybrid retrieval,
+400-token chunks, `bge-m3`. Recall@5 1.00, MRR 0.86–0.88 for every configuration below.
+
+| Model | Thinking | Answer correctness | Citation precision | p50 / p95 latency | Memory |
+|---|---|---|---|---|---|
+| qwen3:8b | off | 0.71 | 1.00 | 14 s / 20 s | 7.7 GB |
+| qwen3:14b | off | 0.73 | 0.97 | 22 s / 30 s | 12 GB |
+| qwen3:8b | on | 0.88 | 0.98 | 29 s / 39 s | 7.7 GB |
+| qwen3:14b | on | 0.87 | 0.99 | 41 s / 51 s | 12 GB |
+
+The smaller model is as good here and fits a 16 GB laptop; turning thinking on is the larger lever.
+Safety: 0 card numbers in 90 + 14 messages sent to the model; prompt injection resisted in 5 of 5 cases.
+Details and caveats: [docs/PLAN.md](docs/PLAN.md) (M2, M3, M5).

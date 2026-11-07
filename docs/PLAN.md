@@ -166,10 +166,24 @@ Learn: designing for a specialist's workflow, API-first contracts, turning feedb
       not-found answers, ratings.
 - [x] Cold vs warm latency measured (below); `keep_alive` 15 min keeps the model warm between questions.
 - [ ] OpenTelemetry traces and a Grafana dashboard.
-- [ ] Model sweep (`qwen3:8b` / `qwen3:14b` / ~30B, thinking on/off): needs ~24 GB of extra models.
+- [x] Model sweep, part 1: `qwen3:8b` vs `qwen3:14b`, thinking off/on (2026-11-08, golden set 45 cases, same retrieval
+      and judge, one run per config). Memory is what Ollama reports with a 16k context.
+
+  | Model | Thinking | Passed | Answer correctness (judge) | Citation precision | p50 / p95 latency | Memory |
+  |---|---|---|---|---|---|---|
+  | qwen3:8b | off | 44 / 45 | 0.71 | 1.00 | 14 s / 20 s | 7.7 GB |
+  | qwen3:14b | off | 45 / 45 | 0.73 | 0.97 | 22 s / 30 s | 12 GB |
+  | qwen3:8b | on | 45 / 45 | 0.88 | 0.98 | 29 s / 39 s | 7.7 GB |
+  | qwen3:14b | on | 45 / 45 | 0.87 | 0.99 | 41 s / 51 s | 12 GB |
+
+  Reading: on this knowledge base the 8B model matches the 14B one at about 70 % of the latency and 65 % of the
+  memory, so it fits a 16 GB laptop. Thinking matters more than size (+0.15–0.17). The one 8B failure
+  (`md-sev-acquirer`, thinking off) picked the wrong severity. Caveats: one run each, differences of ±0.02 are noise;
+  the agent set (tool calling) has not been run on 8B yet.
+- [ ] Model sweep, part 2: a ~30B model (`qwen3:30b-a3b`, ~19 GB) and the agent set on 8B.
 
 Done when: redaction and injection tests pass; README shows P95 latency, tokens/s and the model-size trade-off.
-Status (2026-11-07): redaction and injection pass; the model sweep is still open.
+Status (2026-11-08): redaction and injection pass; 8B vs 14B measured, 30B and traces open.
 
 | Check | Result |
 |---|---|
