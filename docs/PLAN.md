@@ -45,7 +45,21 @@ Learn: chunking trade-offs, embeddings, cosine similarity, HNSW, how citations w
 
 ## M2 · Hybrid retrieval and evals (weeks 2–3)
 
-- [ ] Full-text search (`tsvector`) + Reciprocal Rank Fusion.
+- [x] Full-text search (`tsvector`, OR-ed terms, `ts_rank_cd`) + Reciprocal Rank Fusion (k = 60, 20 candidates per side); `--retrieval vector|fulltext|hybrid`, hybrid by default.
+- [x] Citation repair: an uncited, non-"not in KB" answer gets one rewrite round; eval counts repairs.
+
+  First comparison (M1 smoke set, corpus v1, chunk 400, k 8):
+
+  | Retrieval | recall@8 | MRR | Full eval (qwen3:14b) |
+  |---|---|---|---|
+  | vector | 1.00 | 0.69 | 10/10 |
+  | full text | 0.86 | 0.69 | — |
+  | hybrid (RRF) | 1.00 | 0.75 | 10/10, 1 citation repair |
+
+  Full text alone misses the response-code page for "code 51"; fused with vectors it is never worse and
+  lifts MRR. Seven answerable questions are too few to trust the gap — the 60-case golden set decides.
+  Latency in back-to-back runs is distorted by Ollama's prompt cache (p50 fell from 17 s to 3 s on a repeat
+  run); M4 measures cold and warm separately.
 - [ ] Optional rerank step (local LLM), behind a flag.
 - [ ] `eval/golden.yaml`: 60 cases from DESIGN §5 (agentic cases added in M3).
 - [ ] `internal/eval`: recall@k, MRR, LLM judge with rubric for correctness and citation precision; Markdown + JSON report.

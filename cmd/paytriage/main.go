@@ -46,6 +46,7 @@ ingest flags:
 
 common flags (ingest, ask, eval):
   --chunk N         chunk size in tokens (default 400)
+  --retrieval MODE  vector | fulltext | hybrid (default hybrid; ask and eval)
   --cache DIR       embedding cache (default .cache/embeddings)
 
 env:

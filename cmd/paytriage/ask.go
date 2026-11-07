@@ -13,7 +13,6 @@ import (
 
 	"github.com/romanitalian/paytriage/internal/assist"
 	"github.com/romanitalian/paytriage/internal/llm"
-	"github.com/romanitalian/paytriage/internal/retrieve"
 	"github.com/romanitalian/paytriage/internal/store"
 )
 
@@ -41,9 +40,11 @@ func runAsk(ctx context.Context, args []string) error {
 	defer st.Close()
 
 	cfg := common.chunkConfig()
-	a := &assist.Assistant{Retriever: &retrieve.Retriever{
-		Store: st, Embedder: common.embedder(false), Chunker: cfg.ID(), K: *k,
-	}}
+	ret, err := common.retriever(st, *k)
+	if err != nil {
+		return err
+	}
+	a := &assist.Assistant{Retriever: ret}
 	if !*retrieveOnly {
 		a.LLM = lf.client()
 	}

@@ -11,7 +11,6 @@ import (
 
 	"github.com/romanitalian/paytriage/internal/assist"
 	"github.com/romanitalian/paytriage/internal/eval"
-	"github.com/romanitalian/paytriage/internal/retrieve"
 	"github.com/romanitalian/paytriage/internal/store"
 )
 
@@ -41,9 +40,11 @@ func runEval(ctx context.Context, args []string) error {
 	defer st.Close()
 
 	cfg := common.chunkConfig()
-	a := &assist.Assistant{Retriever: &retrieve.Retriever{
-		Store: st, Embedder: common.embedder(false), Chunker: cfg.ID(), K: *k,
-	}}
+	ret, err := common.retriever(st, *k)
+	if err != nil {
+		return err
+	}
+	a := &assist.Assistant{Retriever: ret}
 	if !*retrieveOnly {
 		a.LLM = lf.client()
 	}
@@ -58,10 +59,10 @@ func runEval(ctx context.Context, args []string) error {
 		if err := os.MkdirAll(*out, 0o750); err != nil {
 			return err
 		}
-		name := fmt.Sprintf("%s-%s-%s.json", time.Now().UTC().Format("20060102-150405"),
-			filepath.Base(*set), cfg.ID())
+		name := fmt.Sprintf("%s-%s-%s-%s.json", time.Now().UTC().Format("20060102-150405"),
+			filepath.Base(*set), cfg.ID(), common.retrieval)
 		report := map[string]any{
-			"set": *set, "chunker": cfg.ID(), "model": lf.model, "think": lf.think, "k": *k,
+			"set": *set, "chunker": cfg.ID(), "retrieval": common.retrieval, "model": lf.model, "think": lf.think, "k": *k,
 			"summary": sum, "results": results,
 		}
 		raw, err := json.MarshalIndent(report, "", "  ")

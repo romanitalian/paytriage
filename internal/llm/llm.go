@@ -74,6 +74,7 @@ type Answer struct {
 	Segments       []Segment
 	NotFound       bool // the model said the knowledge base has no answer
 	InvalidMarkers int  // [n] markers pointing at no source (dropped from Segments)
+	Repaired       bool // the first answer had no citations; this is the rewrite
 	Model          string
 	Usage          Usage
 	Raw            string // model output as returned, for debugging
@@ -180,43 +181,92 @@ func BuildPrompt(question string, sources []Source) string {
 	return b.String()
 }
 
+// repairPrompt asks for the same answer again with citations when the first one had none.
+const repairPrompt = `Your answer has no source citations. Rewrite it, keeping its content, with the source number in
+square brackets after every sentence that states a fact, like [2]. If the sources do not support the answer,
+reply with exactly this sentence and nothing else: ` + NotFound
+
 // Ask answers question from sources. The caller is responsible for redaction.
+//
+// Local models sometimes drop the [n] markers. An answer that is neither "not in the knowledge base"
+// nor cited gets one repair round: the model is asked to rewrite it with citations. Answer.Repaired
+// records that, so the eval can count how often it happens.
 func (c *Client) Ask(ctx context.Context, question string, sources []Source) (Answer, error) {
+	msgs := []chatMessage{
+		{Role: "system", Content: systemPrompt},
+		{Role: "user", Content: BuildPrompt(question, sources)},
+	}
+	start := time.Now()
+	out, err := c.chat(ctx, msgs)
+	if err != nil {
+		return Answer{}, err
+	}
+	ans := Parse(out.Message.Content, sources)
+	usage := usageOf(out)
+
+	if !ans.NotFound && len(ans.CitedSources()) == 0 && len(sources) > 0 {
+		msgs = append(msgs,
+			chatMessage{Role: "assistant", Content: out.Message.Content},
+			chatMessage{Role: "user", Content: repairPrompt})
+		fixed, err := c.chat(ctx, msgs)
+		if err != nil {
+			return Answer{}, err
+		}
+		ans = Parse(fixed.Message.Content, sources)
+		ans.Repaired = true
+		u := usageOf(fixed)
+		usage.PromptTokens += u.PromptTokens
+		usage.OutputTokens += u.OutputTokens
+		usage.LoadTime += u.LoadTime
+		usage.TokensPerSecond = (usage.TokensPerSecond + u.TokensPerSecond) / 2
+	}
+	usage.Latency = time.Since(start)
+	ans.Model = out.Model
+	ans.Usage = usage
+	return ans, nil
+}
+
+func usageOf(out chatResponse) Usage {
+	u := Usage{PromptTokens: out.PromptEvalCount, OutputTokens: out.EvalCount, LoadTime: time.Duration(out.LoadDuration)}
+	if out.EvalDuration > 0 {
+		u.TokensPerSecond = float64(out.EvalCount) / time.Duration(out.EvalDuration).Seconds()
+	}
+	return u
+}
+
+// chat sends one non-streaming /api/chat request.
+func (c *Client) chat(ctx context.Context, msgs []chatMessage) (chatResponse, error) {
+	var out chatResponse
 	req := chatRequest{
-		Model: c.Model,
-		Messages: []chatMessage{
-			{Role: "system", Content: systemPrompt},
-			{Role: "user", Content: BuildPrompt(question, sources)},
-		},
+		Model:     c.Model,
+		Messages:  msgs,
 		Think:     c.Think,
 		KeepAlive: c.KeepAlive,
 		Options:   map[string]any{"num_ctx": c.NumCtx, "temperature": c.Temperature},
 	}
 	body, err := json.Marshal(req)
 	if err != nil {
-		return Answer{}, err
+		return out, err
 	}
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, c.BaseURL+"/api/chat", bytes.NewReader(body))
 	if err != nil {
-		return Answer{}, err
+		return out, err
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 
-	start := time.Now()
 	resp, err := c.HTTP.Do(httpReq)
 	if err != nil {
 		var opErr *net.OpError
 		if errors.As(err, &opErr) {
-			return Answer{}, fmt.Errorf("%w: %w (is Ollama running? `ollama serve`)", ErrUnavailable, err)
+			return out, fmt.Errorf("%w: %w (is Ollama running? `ollama serve`)", ErrUnavailable, err)
 		}
-		return Answer{}, fmt.Errorf("llm: %w", err)
+		return out, fmt.Errorf("llm: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
 	if err != nil {
-		return Answer{}, err
+		return out, err
 	}
-	var out chatResponse
 	_ = json.Unmarshal(raw, &out)
 	if resp.StatusCode != http.StatusOK {
 		msg := out.Error
@@ -224,21 +274,9 @@ func (c *Client) Ask(ctx context.Context, question string, sources []Source) (An
 			msg = strings.TrimSpace(string(raw))
 		}
 		if resp.StatusCode == http.StatusNotFound {
-			return Answer{}, fmt.Errorf("%w: %s (run `ollama pull %s`)", ErrUnavailable, msg, c.Model)
+			return out, fmt.Errorf("%w: %s (run `ollama pull %s`)", ErrUnavailable, msg, c.Model)
 		}
-		return Answer{}, fmt.Errorf("llm: ollama %s: %s", resp.Status, msg)
+		return out, fmt.Errorf("llm: ollama %s: %s", resp.Status, msg)
 	}
-
-	ans := Parse(out.Message.Content, sources)
-	ans.Model = out.Model
-	ans.Usage = Usage{
-		PromptTokens: out.PromptEvalCount,
-		OutputTokens: out.EvalCount,
-		Latency:      time.Since(start),
-		LoadTime:     time.Duration(out.LoadDuration),
-	}
-	if out.EvalDuration > 0 {
-		ans.Usage.TokensPerSecond = float64(out.EvalCount) / time.Duration(out.EvalDuration).Seconds()
-	}
-	return ans, nil
+	return out, nil
 }

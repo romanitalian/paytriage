@@ -64,6 +64,7 @@ type CaseResult struct {
 	Supported  int      `json:"citations_supported"` // citations whose sentence overlaps the cited source
 	Citations  int      `json:"citations"`
 	Invalid    int      `json:"invalid_markers"` // [n] pointing at no source
+	Repaired   bool     `json:"repaired"`        // needed a citation repair round
 	Tokens     int      `json:"tokens"`          // prompt + output
 	LatencyMS  int64    `json:"latency_ms"`
 	Error      string   `json:"error,omitempty"`
@@ -81,6 +82,7 @@ type Summary struct {
 	FalseDontKnow  int     `json:"false_dont_know"`  // answerable cases answered "not in the KB"
 	SupportRate    float64 `json:"citation_support_rate"`
 	InvalidMarkers int     `json:"invalid_markers"`
+	Repaired       int     `json:"repaired"`
 	Tokens         int     `json:"tokens"`
 	P50LatencyMS   int64   `json:"p50_latency_ms"`
 	P95LatencyMS   int64   `json:"p95_latency_ms"`
@@ -120,6 +122,7 @@ func runOne(ctx context.Context, a *assist.Assistant, c Case, retrieveOnly bool)
 	r.Answer = res.Text
 	r.Supported, r.Citations = res.Answer.CitationSupport()
 	r.Invalid = res.Answer.InvalidMarkers
+	r.Repaired = res.Answer.Repaired
 	r.Tokens = res.Answer.Usage.PromptTokens + res.Answer.Usage.OutputTokens
 	r.LatencyMS = (res.Retrieval + res.Generation).Milliseconds()
 	for _, i := range res.Answer.CitedSources() {
@@ -154,6 +157,9 @@ func Summarize(results []CaseResult, k int, retrieveOnly bool) Summary {
 	for _, r := range results {
 		s.Tokens += r.Tokens
 		s.InvalidMarkers += r.Invalid
+		if r.Repaired {
+			s.Repaired++
+		}
 		supported += r.Supported
 		cited += r.Citations
 		lat = append(lat, r.LatencyMS)
@@ -220,7 +226,7 @@ func Markdown(results []CaseResult, s Summary) string {
 	if !s.RetrieveOnly {
 		fmt.Fprintf(&b, "| cites an expected doc | %.2f |\n| correct \"not in the KB\" | %.2f |\n", s.CitedRightRate, s.DontKnowRate)
 		fmt.Fprintf(&b, "| false \"not in the KB\" | %d |\n", s.FalseDontKnow)
-		fmt.Fprintf(&b, "| citation support (lexical) | %.2f |\n| invalid [n] markers | %d |\n", s.SupportRate, s.InvalidMarkers)
+		fmt.Fprintf(&b, "| citation support (lexical) | %.2f |\n| invalid [n] markers | %d |\n| citation repairs | %d |\n", s.SupportRate, s.InvalidMarkers, s.Repaired)
 		fmt.Fprintf(&b, "| latency p50 / p95 | %.1f s / %.1f s |\n| tokens | %d |\n", float64(s.P50LatencyMS)/1000, float64(s.P95LatencyMS)/1000, s.Tokens)
 	}
 	b.WriteString("\n| Case | Pass | Rank | Cited | Note |\n|---|---|---|---|---|\n")
@@ -231,6 +237,8 @@ func Markdown(results []CaseResult, s Summary) string {
 			note = "error: " + strings.SplitN(r.Error, "\n", 2)[0]
 		case r.NotFound:
 			note = "not in KB"
+		case r.Repaired:
+			note = "citations repaired"
 		}
 		pass := "✗"
 		if r.Pass {

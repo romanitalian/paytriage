@@ -128,3 +128,43 @@ func TestAskLive(t *testing.T) {
 		t.Fatalf("expected a cited answer, got %q", a.Raw)
 	}
 }
+
+func TestAskRepairsUncitedAnswer(t *testing.T) {
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		var req chatRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		content := "Enable failover for affected merchants."
+		if len(req.Messages) == 4 && req.Messages[3].Content == repairPrompt && req.Messages[2].Role == "assistant" {
+			content = "Enable failover for affected merchants [1]."
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"model": "m", "message": map[string]any{"role": "assistant", "content": content},
+			"prompt_eval_count": 100, "eval_count": 10, "eval_duration": int64(1e9)})
+	}))
+	defer srv.Close()
+	c := NewClient()
+	c.BaseURL = srv.URL
+	a, err := c.Ask(context.Background(), "q", testSources)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls != 2 || !a.Repaired || len(a.CitedSources()) != 1 || a.Usage.PromptTokens != 200 {
+		t.Fatalf("calls=%d answer=%+v", calls, a)
+	}
+}
+
+func TestAskNoRepairForNotFound(t *testing.T) {
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls++
+		_ = json.NewEncoder(w).Encode(map[string]any{"model": "m", "message": map[string]any{"role": "assistant", "content": NotFound}})
+	}))
+	defer srv.Close()
+	c := NewClient()
+	c.BaseURL = srv.URL
+	a, err := c.Ask(context.Background(), "q", testSources)
+	if err != nil || calls != 1 || a.Repaired || !a.NotFound {
+		t.Fatalf("calls=%d answer=%+v err=%v", calls, a, err)
+	}
+}

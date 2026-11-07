@@ -9,18 +9,30 @@ import (
 
 	"github.com/romanitalian/paytriage/internal/embed"
 	"github.com/romanitalian/paytriage/internal/ingest"
+	"github.com/romanitalian/paytriage/internal/retrieve"
 	"github.com/romanitalian/paytriage/internal/store"
 )
 
 // commonFlags are shared by ingest and ask so both agree on chunker and embedder.
 type commonFlags struct {
-	chunk int
-	cache string
+	chunk     int
+	cache     string
+	retrieval string
 }
 
 func (c *commonFlags) register(fs *flag.FlagSet) {
 	fs.IntVar(&c.chunk, "chunk", ingest.DefaultChunkConfig.MaxTokens, "chunk size in tokens")
 	fs.StringVar(&c.cache, "cache", ".cache/embeddings", "embedding cache directory")
+	fs.StringVar(&c.retrieval, "retrieval", string(retrieve.ModeHybrid), "vector | fulltext | hybrid")
+}
+
+// retriever builds the configured retriever (ask and eval).
+func (c *commonFlags) retriever(st *store.Store, k int) (*retrieve.Retriever, error) {
+	mode, err := retrieve.ParseMode(c.retrieval)
+	if err != nil {
+		return nil, err
+	}
+	return &retrieve.Retriever{Store: st, Embedder: c.embedder(false), Chunker: c.chunkConfig().ID(), K: k, Mode: mode}, nil
 }
 
 func (c *commonFlags) chunkConfig() ingest.ChunkConfig {
