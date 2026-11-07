@@ -29,13 +29,16 @@ Status: local parts verified (migrate is idempotent; 15 planted-violation cases 
 - [x] `internal/llm`: local model via Ollama (`qwen3:14b`), numbered `<source>` prompt, own `[n]` citation parsing (invalid markers dropped, lexical support check), `--think` switch.
 - [x] `paytriage ask "…"` prints the answer with numbered sources (`--explain`, `--retrieve-only`).
 - [x] `paytriage eval`: M1 smoke set `eval/m1-smoke.yaml` (7 answerable + 3 unanswerable), recall@k, MRR, cited-right, citation support, correct "don't know", p50/p95 latency; Markdown + JSON report; stops early if the model is unavailable.
-- [ ] Corpus v1: 25 runbooks, 12 postmortems, Acme Pay API docs (v0 has 10 runbooks + response codes).
+- [x] Corpus v1: 25 runbooks, 13 postmortems (incl. older look-alikes of scenarios 1–3), 3 reference pages, 4 API pages — 45 documents, 68 chunks at 400 tokens.
 
 Done when: 10 hand-written questions are answered with correct citations; unanswerable questions get "not in the knowledge base".
 Status (2026-11-07, `qwen3:14b`, chunk 400, k 8, thinking off, M4 Pro 48 GB): **done — 10/10**.
-recall@8 1.00, MRR 1.00, cites an expected doc 1.00, correct "not in the KB" 3/3, invalid markers 0,
-lexical citation support 1.00, latency p50 16.9 s / p95 27.0 s. The v0 corpus is small, so these numbers are easy;
-the honest baseline comes with corpus v1 and the 60-case golden set in M2.
+| Corpus | recall@8 | MRR | cites expected doc | correct "not in KB" | p50 / p95 latency |
+|---|---|---|---|---|---|
+| v0, 11 docs | 1.00 | 1.00 | 1.00 | 3/3 | 16.9 s / 27.0 s |
+| v1, 45 docs | 1.00 | 0.69 | 1.00 | 3/3 | 20.0 s / 32.0 s |
+MRR fell once the corpus grew: vector-only search often ranks a related document first. That is the
+baseline M2's hybrid search has to beat.
 Decision: default chunk size 400, not 800 — at 800 most v0 runbooks are a single chunk, so citations would point at whole documents. M2 compares both.
 
 Learn: chunking trade-offs, embeddings, cosine similarity, HNSW, how citations work.

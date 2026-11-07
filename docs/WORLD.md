@@ -18,7 +18,7 @@ Card payments only (Visa, Mastercard), EUR / GBP / PLN / SEK. ~50 merchants, ~10
 | Acquirer | Share | Raw codes | Notes |
 |---|---|---|---|
 | `northbank` | 50% | ISO 8583 two-character codes | Primary for EUR. Stable. Timeout 25 s. |
-| `bluefin` | 30% | Own strings, mapped to ISO by the router (`BF-DECLINE` → 05, `BF-NSF` → 51, `BF-EXPIRED` → 54, `BF-TIMEOUT` → 91, `BF-ERR` → 96) | Primary for GBP / SEK. |
+| `bluefin` | 30% | Own strings, mapped to ISO by the router (`BF-DECLINE` → 05, `BF-NSF` → 51, `BF-LIMIT` → 61 (added after PM-2025-11), `BF-EXPIRED` → 54, `BF-TIMEOUT` → 91, `BF-ERR` → 96) | Primary for GBP / SEK. |
 | `kestrel` | 20% | ISO 8583 | Primary for PLN, secondary for EUR. Known for latency spikes during its maintenance windows (Tue 02:00–03:00 UTC). Timeout 20 s. |
 
 Routing: the `router` picks the acquirer by currency and merchant config. Failover (secondary acquirer)
@@ -73,13 +73,13 @@ Status page for providers: `status.acmepay.example` (internal); `provider_status
 
 Payment `pay_7Hq2` (used in DESIGN examples) belongs to scenario 1: m_017, PLN 249.00, `kestrel`, declined 91 at 02:21 UTC.
 
-## Corpus plan
+## Corpus
 
-| Folder | v0 (M0) | v1 (M1) |
+| Folder | v0 (M0) | v1 (M1, done) |
 |---|---|---|
 | `corpus/runbooks/` | 10 | 25 |
-| `corpus/reference/` | response codes | + acquirer specifics, event catalog |
-| `corpus/postmortems/` | — | 12 (incl. older look-alikes of scenarios 1–3 so "have we seen this before?" has answers) |
-| `corpus/api/` | — | Acme Pay API docs |
+| `corpus/reference/` | response codes | + acquirers, event catalog |
+| `corpus/postmortems/` | — | 13, incl. older look-alikes of scenarios 1–3 (PM-2025-03 kestrel timeouts, PM-2025-09 webhook retry storm, PM-2025-08 double charges) and a provider-side contrast to scenario 4 (PM-2026-05) |
+| `corpus/api/` | — | payments, refunds, webhooks, errors |
 
 Front matter on every corpus file: `title`, `doc_type`, `updated`, `owner`, `tags`.

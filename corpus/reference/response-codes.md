@@ -1,7 +1,7 @@
 ---
 title: Card authorization response codes
 doc_type: reference
-updated: 2026-10-05
+updated: 2026-10-12
 owner: payments-oncall
 tags: [iso8583, decline, response-code]
 ---
@@ -60,6 +60,7 @@ the router maps them (see the mapping table at the end).
 | `BF-OK` | 00 |
 | `BF-DECLINE` | 05 |
 | `BF-NSF` | 51 |
+| `BF-LIMIT` | 61 |
 | `BF-EXPIRED` | 54 |
 | `BF-FRAUD` | 59 |
 | `BF-TIMEOUT` | 91 |
