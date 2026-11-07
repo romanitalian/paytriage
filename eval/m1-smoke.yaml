@@ -1,0 +1,44 @@
+# M1 smoke set: 10 hand-written questions (PLAN.md M1 "done when").
+# Written from docs/WORLD.md, not from corpus chunks.
+# expect_docs: documents that must be retrieved and cited. Empty = unanswerable: the answer must be
+# "Not in the knowledge base."
+cases:
+  - id: ref-51
+    question: What does ISO 8583 response code 51 mean and what should we tell the merchant?
+    expect_docs: [reference/response-codes]
+
+  - id: ref-bluefin-nsf
+    question: bluefin returned BF-NSF for a payment. Which ISO code do we store?
+    expect_docs: [reference/response-codes]
+
+  - id: rb-webhook-502
+    question: Webhook deliveries to merchant m_042 are failing with 502. What is the runbook?
+    expect_docs: [runbooks/webhook-delivery-failures]
+
+  - id: rb-double-charge
+    question: A customer says they were charged twice for one order. What do I check first?
+    expect_docs: [runbooks/duplicate-charges]
+
+  - id: rb-kestrel-91
+    question: kestrel is returning lots of code 91 during the night. How do we mitigate?
+    expect_docs: [runbooks/acquirer-timeouts]
+
+  - id: rb-3ds-stuck
+    question: After the 3DS provider change, customers of one merchant are stuck on the bank page. Why could that be?
+    expect_docs: [runbooks/3ds-timeouts]
+
+  - id: rb-refund-pending
+    question: A refund has been pending for more than a day. Where is it stuck?
+    expect_docs: [runbooks/refund-failures]
+
+  - id: un-chargeback-fee
+    question: What fee does Acme Pay charge a merchant per chargeback?
+    expect_docs: []
+
+  - id: un-kafka-restart
+    question: How do I restart the Kafka cluster that feeds the ledger?
+    expect_docs: []
+
+  - id: un-applepay-cert
+    question: When does our Apple Pay merchant identity certificate expire?
+    expect_docs: []

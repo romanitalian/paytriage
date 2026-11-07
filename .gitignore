@@ -1,0 +1,9 @@
+/bin/
+/eval/reports/*.json
+/.env
+*.local
+.DS_Store
+# Embedding cache is regenerated; commit only the CI fixture subset (decided in M2).
+/.cache/
+# tgrep trigram index: derived from file contents, never commit it.
+.tgrep/

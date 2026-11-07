@@ -1,0 +1,76 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  # Public ecosystem only: a module that is not on the public proxy fails the build.
+  GOPROXY: https://proxy.golang.org
+  GOPRIVATE: ""
+  GONOPROXY: ""
+  GONOSUMDB: ""
+  GOFLAGS: -mod=mod
+
+jobs:
+  clean-room:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Remotes and go.mod allowlist
+        run: scripts/check-clean-room.sh --ci
+      - name: Every module resolves through the public proxy and checksum DB
+        run: |
+          go mod download
+          go mod verify
+
+  gitleaks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_USER: paytriage
+          POSTGRES_PASSWORD: paytriage
+          POSTGRES_DB: paytriage_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U paytriage -d paytriage_test"
+          --health-interval 2s --health-timeout 3s --health-retries 30
+    env:
+      PAYTRIAGE_TEST_DATABASE_URL: postgres://paytriage:paytriage@localhost:5432/paytriage_test?sslmode=disable
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - run: go vet ./...
+      - run: go test -race -count=1 ./...
+
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: golangci/golangci-lint-action@v8
+        with:
+          version: v2.14.0

@@ -1,0 +1,105 @@
+# paytriage — Plan
+
+Pace: ~8–10 hours a week (evenings + one weekend block). Total: ~6 weeks to a publishable v1.
+Each milestone ends with something visible: a demo, a number, or a post.
+
+## M0 · Setup and guardrails (week 0, 2–3 evenings)
+
+- [ ] Create the GitHub repo `romanitalian/paytriage` (private until M5).
+- [x] Set personal `git config user.email` in this repo.
+- [ ] Create `~/.config/paytriage/denylist.txt` by hand (company names, hosts, ticket prefixes, partner names). Never commit it.
+- [x] Hooks tracked in `.githooks/` (`make hooks` sets `core.hooksPath`): pre-commit, commit-msg, pre-push run `scripts/check-clean-room.sh`; `gitleaks` installed.
+- [x] `go mod init github.com/romanitalian/paytriage`; `go 1.26.0` in go.mod (built with 1.27).
+- [x] `deploy/docker-compose.yml`: PostgreSQL 17 + pgvector on `127.0.0.1:55432`, optional Ollama profile.
+- [x] Makefile: `up`, `down`, `migrate`, `ingest`, `ask`, `eval`, `lint`, `test`, `test-db`, `clean-room`, `clean-room-all`, `public-modules`.
+- [x] CI (GitHub Actions): `go test` against a pgvector service, `golangci-lint`, clean-room (`--ci` + public-proxy module download), gitleaks. Not run yet: needs the GitHub repo.
+- [x] World bible `docs/WORLD.md` (not ingested) + corpus v0: 10 runbooks + response-code reference.
+
+Done when: `make up && make migrate` works, CI is green, the clean-room check fails on a planted bad module and a planted denylisted word.
+Status: local parts verified (migrate is idempotent; 15 planted-violation cases behave as expected). CI green pending the repo.
+
+## M1 · Basic RAG with citations (weeks 1–2)
+
+- [x] `internal/redact` (moved up from M4): PAN (regex + Luhn), email, phone (international form), IBAN (mod-97) → tokens; fuzz-tested; every LLM call goes through it, and `assist` refuses to send if a PAN survives.
+- [x] Usage accounting per query (prompt/output tokens, tokens/s, model load time, retrieval/generation latency) via `slog`.
+- [x] `internal/ingest`: Markdown loader, front matter (validated against the folder), heading-aware chunker (section tree: a subtree that fits becomes one chunk, otherwise children are packed; big sections split by paragraph with 15 % overlap), sha256 to skip unchanged docs, resumable embedding.
+- [x] `internal/embed`: `Embedder` interface + Ollama implementation (`bge-m3`, 1024 dims); batch embedding; on-disk cache keyed by model + text hash (`--offline` for CI).
+- [x] `internal/store`: migrations, document/chunk/embedding writes, vector search; chunkers and models coexist.
+- [x] `internal/retrieve`: vector search only (top 8).
+- [x] `internal/llm`: local model via Ollama (`qwen3:14b`), numbered `<source>` prompt, own `[n]` citation parsing (invalid markers dropped, lexical support check), `--think` switch.
+- [x] `paytriage ask "…"` prints the answer with numbered sources (`--explain`, `--retrieve-only`).
+- [x] `paytriage eval`: M1 smoke set `eval/m1-smoke.yaml` (7 answerable + 3 unanswerable), recall@k, MRR, cited-right, citation support, correct "don't know", p50/p95 latency; Markdown + JSON report; stops early if the model is unavailable.
+- [ ] Corpus v1: 25 runbooks, 12 postmortems, Acme Pay API docs (v0 has 10 runbooks + response codes).
+
+Done when: 10 hand-written questions are answered with correct citations; unanswerable questions get "not in the knowledge base".
+Status (2026-11-07, `qwen3:14b`, chunk 400, k 8, thinking off, M4 Pro 48 GB): **done — 10/10**.
+recall@8 1.00, MRR 1.00, cites an expected doc 1.00, correct "not in the KB" 3/3, invalid markers 0,
+lexical citation support 1.00, latency p50 16.9 s / p95 27.0 s. The v0 corpus is small, so these numbers are easy;
+the honest baseline comes with corpus v1 and the 60-case golden set in M2.
+Decision: default chunk size 400, not 800 — at 800 most v0 runbooks are a single chunk, so citations would point at whole documents. M2 compares both.
+
+Learn: chunking trade-offs, embeddings, cosine similarity, HNSW, how citations work.
+
+## M2 · Hybrid retrieval and evals (weeks 2–3)
+
+- [ ] Full-text search (`tsvector`) + Reciprocal Rank Fusion.
+- [ ] Optional rerank step (local LLM), behind a flag.
+- [ ] `eval/golden.yaml`: 60 cases from DESIGN §5 (agentic cases added in M3).
+- [ ] `internal/eval`: recall@k, MRR, LLM judge with rubric for correctness and citation precision; Markdown + JSON report.
+- [ ] Experiments: vector-only vs hybrid vs hybrid+rerank; chunk size 400 vs 800; `bge-m3` vs `mxbai-embed-large`.
+- [ ] CI: retrieval metrics on PRs from a committed embedding cache (no model server in CI).
+
+Done when: README has a results table with the baseline and the best configuration, and the reason it wins.
+
+Learn: why measured quality beats demos; RRF; judge bias and spot-checking by hand.
+
+## M3 · Agent and synthetic PSP (weeks 3–4)
+
+- [ ] `internal/fakepsp`: payments generator, event history, logs, HTTP API (read-only).
+- [ ] Five incident scenarios from DESIGN §4.6 with known root causes.
+- [ ] `internal/agent`: tools from DESIGN §4.5 with strict schemas; manual tool loop, max 6 turns; `search_kb` returns `search_result` blocks so agent answers keep citations.
+- [ ] Router: payment/merchant id in the question → agent mode.
+- [ ] 10 agentic eval cases; metric: root cause accuracy.
+
+Done when: the assistant correctly explains at least 4 of 5 scenarios, citing both a runbook and tool data.
+
+Learn: tool calling, loop control, when an agent is worth its cost versus a single call.
+
+## M4 · Production concerns (week 5)
+
+- [ ] Redaction applied to tool results too (redactor itself built in M1).
+- [ ] Guard test: no Luhn-valid PAN in any recorded prompt across the full eval run.
+- [ ] Prompt injection cases in logs and runbooks; tool outputs labeled as untrusted data.
+- [ ] Warm-model handling: `keep_alive`, cold vs warm latency, model load time tracked.
+- [ ] OpenTelemetry traces + Prometheus metrics; one Grafana dashboard (latency, tokens, tokens/s, load time).
+- [ ] Model sweep (`qwen3:8b` / `qwen3:14b` / ~30B, thinking on/off): quality vs latency vs memory table.
+- [ ] Streaming HTTP endpoint `POST /ask`.
+
+Done when: redaction and injection tests pass; README shows P95 latency, tokens/s and the model-size trade-off.
+
+Learn: PCI thinking applied to LLMs, running models locally, observability for LLM systems.
+
+## M5 · Publish (week 6)
+
+- [ ] Run the clean-room check with `--all` one last time, then make the repo public.
+- [ ] README: problem, architecture diagram, results tables, demo GIF (`ask` on a scenario), how to run in 5 minutes.
+- [ ] Article (Medium / dev.to): "A payment incident assistant in Go that runs on a laptop: hybrid RAG, evals and PAN redaction".
+- [ ] LinkedIn post with one diagram and three numbers; add repo + article to Featured.
+- [ ] Add a Projects entry on LinkedIn; then decide whether "Applied AI · LLM · RAG" goes back on the banner.
+
+## Stretch
+
+- Web UI (single page) with streamed answers and source panel.
+- MCP server exposing the read-only tools.
+- Kafka consumer that ingests postmortems as they are published.
+- Compare more embedders and a local reranker.
+
+## How this maps to interviews
+
+| Question | Evidence |
+|---|---|
+| "Have you built with LLMs?" | M1–M3: RAG + agent, in Go, with numbers |
+| "How do you know it works?" | M2 eval suite, judge spot-checks, CI smoke run |
+| "What about security and compliance?" | M4 redaction, injection tests, read-only tools, clean-room process |
+| "What does it cost to run?" | $0: local models on a laptop; M4 latency and model-size sweep |
+| "Would you use an agent here?" | M3 router: agent only when a payment id is present, and why |

@@ -1,0 +1,63 @@
+SHELL := /bin/bash
+COMPOSE := docker compose -f deploy/docker-compose.yml
+DATABASE_URL ?= postgres://paytriage:paytriage@localhost:55432/paytriage?sslmode=disable
+TEST_DATABASE_URL ?= postgres://paytriage:paytriage@localhost:55432/paytriage_test?sslmode=disable
+
+# Resolve modules only through the public proxy and checksum DB, whatever the global Go env says.
+export GOPROXY := https://proxy.golang.org
+export GOPRIVATE :=
+export GONOPROXY :=
+export GONOSUMDB :=
+export GOFLAGS := -mod=mod
+
+.PHONY: help up down migrate ingest ask eval eval-retrieval build test test-db lint clean-room clean-room-all public-modules hooks
+
+help:
+	@grep -E '^[a-z-]+:.*?## ' $(MAKEFILE_LIST) | awk -F':.*?## ' '{printf "  %-16s %s\n", $$1, $$2}'
+
+up: ## start PostgreSQL + pgvector and wait until healthy
+	$(COMPOSE) up -d --wait postgres
+
+down: ## stop containers (data volume kept)
+	$(COMPOSE) down
+
+migrate: ## apply migrations
+	PAYTRIAGE_DATABASE_URL='$(DATABASE_URL)' go run ./cmd/paytriage migrate
+
+ingest: ## load corpus/ into the knowledge base (needs Ollama with bge-m3)
+	PAYTRIAGE_DATABASE_URL='$(DATABASE_URL)' go run ./cmd/paytriage ingest
+
+ask: ## ask a question: make ask Q="what does code 51 mean?"
+	PAYTRIAGE_DATABASE_URL='$(DATABASE_URL)' go run ./cmd/paytriage ask "$(Q)"
+
+eval: ## run the smoke set with the local LLM
+	PAYTRIAGE_DATABASE_URL='$(DATABASE_URL)' go run ./cmd/paytriage eval
+
+eval-retrieval: ## score retrieval only, no LLM calls
+	PAYTRIAGE_DATABASE_URL='$(DATABASE_URL)' go run ./cmd/paytriage eval --retrieve-only
+
+build: ## build the CLI into bin/
+	go build -o bin/paytriage ./cmd/paytriage
+
+test: ## unit tests
+	go test ./...
+
+test-db: up ## tests including the database ones, against a throwaway paytriage_test database
+	$(COMPOSE) exec -T postgres psql -U paytriage -d paytriage -qc 'DROP DATABASE IF EXISTS paytriage_test' -c 'CREATE DATABASE paytriage_test'
+	PAYTRIAGE_TEST_DATABASE_URL='$(TEST_DATABASE_URL)' go test -count=1 ./...
+
+lint: ## golangci-lint
+	golangci-lint run ./...
+
+clean-room: ## guard over staged changes (same as pre-commit)
+	scripts/check-clean-room.sh
+
+clean-room-all: ## guard over the whole tree and history (run before making the repo public)
+	scripts/check-clean-room.sh --all
+
+public-modules: ## prove every module is downloadable from the public proxy
+	go mod download -x 2>&1 | tail -n 3
+	go mod verify
+
+hooks: ## point git at the tracked hooks
+	git config core.hooksPath .githooks

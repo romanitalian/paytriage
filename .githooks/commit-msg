@@ -1,0 +1,2 @@
+#!/usr/bin/env bash
+exec scripts/check-clean-room.sh --msg "$1"

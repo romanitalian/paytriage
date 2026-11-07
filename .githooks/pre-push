@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# stdin carries the refs being pushed; the script reads it.
+exec scripts/check-clean-room.sh --push
