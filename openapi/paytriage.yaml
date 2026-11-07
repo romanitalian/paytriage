@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: paytriage
-  version: 0.4.0
+  version: 0.5.0
   description: |
     Support workspace API (DESIGN §4.9). Local only: the server binds to localhost and has no accounts in v1.
     Read-only towards payments: nothing here sends, refunds or changes configuration.
@@ -26,6 +26,25 @@ paths:
               schema: { $ref: "#/components/schemas/Answer" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/ask/stream:
+    post:
+      summary: Same as /v1/ask, streamed as server-sent events
+      description: |
+        Events: `partial` (data `{"text": answer so far}`, repeated), then exactly one `final`
+        (data = the /v1/ask response body) or `error` (data `{"error": "…"}`).
+      operationId: askStream
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AskRequest" }
+      responses:
+        "200":
+          description: Event stream
+          content:
+            text/event-stream:
+              schema: { type: string }
+        "400": { $ref: "#/components/responses/BadRequest" }
   /v1/diagnose:
     post:
       summary: Ticket text or payment/merchant id to diagnosis and a merchant reply draft

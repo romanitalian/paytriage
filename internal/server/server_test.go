@@ -19,6 +19,7 @@ import (
 	"github.com/romanitalian/paytriage/internal/assist"
 	"github.com/romanitalian/paytriage/internal/fakepsp"
 	"github.com/romanitalian/paytriage/internal/llm"
+	"github.com/romanitalian/paytriage/internal/obs"
 	"github.com/romanitalian/paytriage/internal/redact"
 	"github.com/romanitalian/paytriage/internal/store"
 	"github.com/romanitalian/paytriage/internal/workflow"
@@ -36,6 +37,12 @@ func (f fakeAsker) Ask(_ context.Context, q string) (assist.Result, error) {
 		Answer:   llm.Answer{Segments: []llm.Segment{{Text: "Enable failover", Citations: []llm.Citation{{Source: 0}}}}},
 		Text:     "Enable failover[1] for jane@example.com",
 	}, nil
+}
+
+func (f fakeAsker) AskStream(ctx context.Context, q string, onPartial func(string)) (assist.Result, error) {
+	onPartial("Enable")
+	onPartial("Enable failover")
+	return f.Ask(ctx, q)
 }
 
 type fakeDiag struct{}
@@ -130,8 +137,8 @@ func TestContractRoutes(t *testing.T) {
 			}
 		}
 	}
-	if n != 7 {
-		t.Fatalf("contract has %d operations, test expects 7", n)
+	if n != 8 {
+		t.Fatalf("contract has %d operations, test expects 8", n)
 	}
 }
 
@@ -236,5 +243,42 @@ func TestGoldenCandidate(t *testing.T) {
 	var cases []map[string]any
 	if rec.Code != 200 || yaml.Unmarshal(rec.Body.Bytes(), &cases) != nil || cases[0]["question"] != `What is "code" 99?` {
 		t.Fatalf("golden = %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestAskStream(t *testing.T) {
+	srv, _ := newTestServer(fakeAsker{})
+	rec := post(t, srv.Handler(), "/v1/ask/stream", map[string]string{"question": "what is 91?"})
+	body := rec.Body.String()
+	if rec.Code != 200 || rec.Header().Get("Content-Type") != "text/event-stream" {
+		t.Fatalf("stream = %d %q", rec.Code, rec.Header().Get("Content-Type"))
+	}
+	if strings.Count(body, "event: partial") != 2 || !strings.Contains(body, "event: final") || !strings.Contains(body, `"cited":[1]`) {
+		t.Fatalf("body:\n%s", body)
+	}
+	srv2, _ := newTestServer(fakeAsker{err: llm.ErrUnavailable})
+	if body := post(t, srv2.Handler(), "/v1/ask/stream", map[string]string{"question": "what is 91?"}).Body.String(); !strings.Contains(body, "event: error") {
+		t.Fatalf("no error event: %s", body)
+	}
+}
+
+func TestMetrics(t *testing.T) {
+	srv, _ := newTestServer(fakeAsker{})
+	srv.Metrics = obs.New()
+	h := srv.Handler()
+	post(t, h, "/v1/ask", map[string]string{"question": "what is 91?"})
+	post(t, h, "/v1/diagnose", map[string]string{"ticket": "why pay_7Hq2?"})
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/metrics", nil)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	body := rec.Body.String()
+	for _, want := range []string{
+		`paytriage_http_requests_total{code="200",route="POST /v1/ask"} 1`,
+		`paytriage_agent_tool_calls_total{auto="true",tool="get_payment"} 1`,
+		"paytriage_http_request_duration_seconds_bucket",
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("metrics missing %q", want)
+		}
 	}
 }

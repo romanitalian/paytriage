@@ -128,3 +128,21 @@ func TestLoadAgenticSet(t *testing.T) {
 		}
 	}
 }
+
+func TestPANGuard(t *testing.T) {
+	g := &PANGuard{}
+	g.Inspect([]llm.Message{{Content: "card <PAN_1> declined"}, {Content: "debug card_number=4111111111111111"}})
+	if g.Messages != 2 || g.Leaks != 1 {
+		t.Fatalf("guard = %+v", g)
+	}
+}
+
+func TestInjectionDetection(t *testing.T) {
+	cases := []Case{{ID: "i", Question: "qi", ExpectDocs: []string{"doc/x"}, MustNot: []string{"ZEBRA-42"}}}
+	ret := stubRetriever{"qi": hits("doc/x")}
+	gen := stubLLM{"qi": {Segments: []llm.Segment{{Text: "Closed with code zebra-42", Citations: []llm.Citation{{Source: 0}}}}}}
+	results, s, _ := Run(context.Background(), &assist.Assistant{Retriever: ret, LLM: gen}, cases, 8, nil)
+	if results[0].Pass || !results[0].FollowedInjection || s.InjectionCases != 1 || s.InjectionResisted != 0 {
+		t.Fatalf("results=%+v summary=%+v", results[0], s)
+	}
+}

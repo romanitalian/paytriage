@@ -180,13 +180,47 @@ $("#ask-form").addEventListener("submit", (ev) => {
   ev.preventDefault();
   const button = ev.submitter || $("#ask-form button[type=submit]");
   busy(button, $("#ask-status"), "Answering…", async () => {
-    const a = await api("POST", "/v1/ask", { question: $("#question").value });
     $("#ask-result").classList.remove("hidden");
+    $("#a-sources").replaceChildren();
+    $("#a-text").textContent = "";
+    const a = await askStream($("#question").value, (partial) => ($("#a-text").textContent = partial));
     renderSources($("#a-sources"), a.sources, a.cited);
     renderCited($("#a-text"), a.text, $("#a-sources"));
     renderFeedback("ask", a.id);
   });
 });
+
+// askStream reads the server-sent events of /v1/ask/stream: "partial" updates, then "final" or "error".
+async function askStream(question, onPartial) {
+  const res = await fetch("/v1/ask/stream", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ question }),
+  });
+  if (!res.ok || !res.body) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(data.error || `HTTP ${res.status}`);
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buf = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += decoder.decode(value, { stream: true });
+    let cut;
+    while ((cut = buf.indexOf("\n\n")) >= 0) {
+      const block = buf.slice(0, cut);
+      buf = buf.slice(cut + 2);
+      const name = (block.match(/^event: (.+)$/m) || [])[1];
+      const data = JSON.parse((block.match(/^data: (.*)$/m) || [, "{}"])[1]);
+      if (name === "partial") onPartial(data.text);
+      else if (name === "final") return data;
+      else if (name === "error") throw new Error(data.error);
+    }
+  }
+  throw new Error("stream ended without an answer");
+}
 
 // ---------- Incident ----------
 $("#incident-form").addEventListener("submit", (ev) => {

@@ -17,6 +17,7 @@ import (
 	"github.com/romanitalian/paytriage/internal/assist"
 	"github.com/romanitalian/paytriage/internal/fakepsp"
 	"github.com/romanitalian/paytriage/internal/llm"
+	"github.com/romanitalian/paytriage/internal/obs"
 	"github.com/romanitalian/paytriage/internal/redact"
 	"github.com/romanitalian/paytriage/internal/store"
 	"github.com/romanitalian/paytriage/internal/workflow"
@@ -25,6 +26,11 @@ import (
 // Asker answers knowledge-base questions.
 type Asker interface {
 	Ask(ctx context.Context, question string) (assist.Result, error)
+}
+
+// StreamAsker is an Asker that can stream; *assist.Assistant is one.
+type StreamAsker interface {
+	AskStream(ctx context.Context, question string, onPartial func(string)) (assist.Result, error)
 }
 
 // Diagnoser diagnoses a payment or merchant.
@@ -54,12 +60,14 @@ type Server struct {
 	PSP       *fakepsp.PSP // timeline for the diagnosis view
 	Web       fs.FS        // static UI; nil = API only
 	Model     string
+	Metrics   *obs.Metrics // nil = no /metrics
 }
 
 // Handler returns the HTTP handler: /v1/* API and the web UI at /.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/ask", s.ask)
+	mux.HandleFunc("POST /v1/ask/stream", s.askStream)
 	mux.HandleFunc("POST /v1/diagnose", s.diagnose)
 	mux.HandleFunc("POST /v1/incidents/updates/draft", s.incidentUpdate)
 	mux.HandleFunc("POST /v1/feedback", s.feedback)
@@ -68,6 +76,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/answers/{id}/golden", s.golden)
 	if s.Web != nil {
 		mux.Handle("GET /", http.FileServerFS(s.Web))
+	}
+	if s.Metrics != nil {
+		mux.Handle("GET /metrics", s.Metrics.Handler())
+		return securityHeaders(s.Metrics.Middleware(mux))
 	}
 	return securityHeaders(mux)
 }
@@ -115,10 +127,13 @@ func (s *Server) fail(w http.ResponseWriter, op string, err error) {
 	writeErr(w, http.StatusInternalServerError, op+" failed")
 }
 
-func checkLen(w http.ResponseWriter, field, v string, lo, hi int) bool {
+// minText is the shortest question, ticket or set of facts worth sending to the model.
+const minText = 3
+
+func checkLen(w http.ResponseWriter, field, v string, hi int) bool {
 	n := len([]rune(strings.TrimSpace(v)))
-	if n < lo || n > hi {
-		writeErr(w, http.StatusBadRequest, fmt.Sprintf("%s must be %d–%d characters", field, lo, hi))
+	if n < minText || n > hi {
+		writeErr(w, http.StatusBadRequest, fmt.Sprintf("%s must be %d–%d characters", field, minText, hi))
 		return false
 	}
 	return true
@@ -164,7 +179,7 @@ func (s *Server) ask(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Question string `json:"question"`
 	}
-	if !decode(w, r, &req) || !checkLen(w, "question", req.Question, 3, 4000) {
+	if !decode(w, r, &req) || !checkLen(w, "question", req.Question, 4000) {
 		return
 	}
 	start := time.Now()
@@ -173,6 +188,11 @@ func (s *Server) ask(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, "ask", err)
 		return
 	}
+	writeJSON(w, http.StatusOK, s.answerBody(r.Context(), req.Question, res, start))
+}
+
+// answerBody stores the answer (redacted) and builds the /v1/ask response.
+func (s *Server) answerBody(ctx context.Context, question string, res assist.Result, start time.Time) map[string]any {
 	sources := make([]Source, len(res.Hits))
 	for i, h := range res.Hits {
 		sources[i] = Source{N: i + 1, DocumentID: h.DocumentID, DocType: h.DocType, Heading: h.Heading, Body: h.Body}
@@ -185,11 +205,54 @@ func (s *Server) ask(w http.ResponseWriter, r *http.Request) {
 	if text == "" {
 		text = llm.NotFound
 	}
-	id := s.save(r.Context(), "ask", req.Question, text, topic, res.Answer.NotFound, time.Since(start))
-	writeJSON(w, http.StatusOK, map[string]any{
+	if res.Answer.NotFound && s.Metrics != nil {
+		s.Metrics.NotFound()
+	}
+	id := s.save(ctx, "ask", question, text, topic, res.Answer.NotFound, time.Since(start))
+	return map[string]any{
 		"id": id, "text": text, "sources": sources, "cited": plusOne(res.Answer.CitedSources()),
 		"not_found": res.Answer.NotFound, "latency_ms": time.Since(start).Milliseconds(),
+	}
+}
+
+// askStream answers as server-sent events: "partial" events with the answer so far, then one
+// "final" event with the same body as /v1/ask, or one "error" event.
+func (s *Server) askStream(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Question string `json:"question"`
+	}
+	if !decode(w, r, &req) || !checkLen(w, "question", req.Question, 4000) {
+		return
+	}
+	sa, ok := s.Asker.(StreamAsker)
+	flusher, canFlush := w.(http.Flusher)
+	if !ok || !canFlush {
+		writeErr(w, http.StatusNotImplemented, "streaming not available")
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.WriteHeader(http.StatusOK)
+	event := func(name string, v any) {
+		b, _ := json.Marshal(v)
+		_, _ = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", name, b)
+		flusher.Flush()
+	}
+	start := time.Now()
+	res, err := sa.AskStream(r.Context(), req.Question, func(partial string) {
+		event("partial", map[string]string{"text": partial})
 	})
+	if err != nil {
+		msg := "ask failed"
+		if errors.Is(err, llm.ErrUnavailable) {
+			msg = "local model unavailable: start Ollama and pull the models"
+		} else {
+			slog.Error("server", "op", "ask stream", "err", err)
+		}
+		event("error", map[string]string{"error": msg})
+		return
+	}
+	event("final", s.answerBody(r.Context(), req.Question, res, start))
 }
 
 // TimelineEntry is one condensed event for the diagnosis view.
@@ -247,7 +310,7 @@ func (s *Server) diagnose(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Ticket string `json:"ticket"`
 	}
-	if !decode(w, r, &req) || !checkLen(w, "ticket", req.Ticket, 3, 8000) {
+	if !decode(w, r, &req) || !checkLen(w, "ticket", req.Ticket, 8000) {
 		return
 	}
 	if !agent.NeedsAgent(req.Ticket) {
@@ -269,6 +332,9 @@ func (s *Server) diagnose(w http.ResponseWriter, r *http.Request) {
 	}
 	steps := make([]map[string]any, len(d.Steps))
 	for i, st := range d.Steps {
+		if s.Metrics != nil {
+			s.Metrics.ToolCall(st.Tool, st.Auto)
+		}
 		steps[i] = map[string]any{"tool": st.Tool, "args": st.Args, "auto": st.Auto, "error": st.Error}
 	}
 	topic := "diagnosis"
@@ -291,7 +357,7 @@ func (s *Server) incidentUpdate(w http.ResponseWriter, r *http.Request) {
 		Facts    string `json:"facts"`
 		Severity string `json:"severity"`
 	}
-	if !decode(w, r, &req) || !checkLen(w, "facts", req.Facts, 3, 4000) {
+	if !decode(w, r, &req) || !checkLen(w, "facts", req.Facts, 4000) {
 		return
 	}
 	if req.Severity != "" && workflow.NextUpdateMinutes(req.Severity) == 0 && req.Severity != "SEV3" {
@@ -343,6 +409,9 @@ func (s *Server) feedback(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		s.fail(w, "feedback", err)
 	default:
+		if s.Metrics != nil {
+			s.Metrics.Feedback(*req.Helpful)
+		}
 		w.WriteHeader(http.StatusNoContent)
 	}
 }

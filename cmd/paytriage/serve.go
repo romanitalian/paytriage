@@ -12,6 +12,7 @@ import (
 
 	"github.com/romanitalian/paytriage/internal/agent"
 	"github.com/romanitalian/paytriage/internal/assist"
+	"github.com/romanitalian/paytriage/internal/obs"
 	"github.com/romanitalian/paytriage/internal/server"
 	"github.com/romanitalian/paytriage/internal/store"
 	"github.com/romanitalian/paytriage/internal/workflow"
@@ -48,6 +49,8 @@ func runServe(ctx context.Context, args []string) error {
 		return err
 	}
 	gen := lf.client()
+	metrics := obs.New()
+	gen.OnUsage = metrics.ObserveModel
 	psp := newPSP()
 	s := &server.Server{
 		Asker:     &assist.Assistant{Retriever: ret, LLM: gen},
@@ -57,9 +60,10 @@ func runServe(ctx context.Context, args []string) error {
 		Incident: func(ctx context.Context, facts, sev string) (workflow.IncidentDraft, error) {
 			return workflow.DraftIncidentUpdate(ctx, gen, facts, sev)
 		},
-		PSP:   psp,
-		Web:   web.FS,
-		Model: gen.Model,
+		PSP:     psp,
+		Web:     web.FS,
+		Model:   gen.Model,
+		Metrics: metrics,
 	}
 	srv := &http.Server{Addr: *addr, Handler: s.Handler(), ReadHeaderTimeout: 10 * time.Second}
 	go func() {

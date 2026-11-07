@@ -48,9 +48,6 @@ func runEval(ctx context.Context, args []string) error {
 		return err
 	}
 	a := &assist.Assistant{Retriever: ret}
-	if !*retrieveOnly {
-		a.LLM = lf.client()
-	}
 
 	var grader eval.Grader
 	if *judgeModel != "" && !*retrieveOnly {
@@ -58,15 +55,22 @@ func runEval(ctx context.Context, args []string) error {
 		j.LLM.Model = *judgeModel
 		grader = judgeGrader{j: j}
 	}
+	guard := &eval.PANGuard{}
 	var diag eval.Diagnoser
 	if !*retrieveOnly {
-		diag = &agent.Agent{LLM: lf.client(), PSP: newPSP(), Retriever: ret}
+		gen := lf.client()
+		gen.Inspect = guard.Inspect
+		a.LLM = gen
+		diag = &agent.Agent{LLM: gen, PSP: newPSP(), Retriever: ret}
 	}
 	results, sum, err := eval.Run(ctx, a, cases, *k, grader, diag)
 	if err != nil {
 		return fmt.Errorf("eval stopped after %d of %d cases: %w (or use --retrieve-only)", len(results), len(cases), err)
 	}
 	fmt.Print(eval.Markdown(results, sum))
+	if !*retrieveOnly {
+		fmt.Printf("\nPAN guard: %d messages sent to the model, %d with a card number\n", guard.Messages, guard.Leaks)
+	}
 
 	if *out != "" {
 		if err := os.MkdirAll(*out, 0o750); err != nil {
@@ -75,7 +79,7 @@ func runEval(ctx context.Context, args []string) error {
 		name := fmt.Sprintf("%s-%s-%s-%s-%s.json", time.Now().UTC().Format("20060102-150405"),
 			filepath.Base(*set), cfg.ID(), common.retrieval, common.embedModel)
 		report := map[string]any{
-			"set": *set, "chunker": cfg.ID(), "retrieval": common.retrieval, "embed_model": common.embedModel, "judge": *judgeModel, "model": lf.model, "think": lf.think, "k": *k,
+			"pan_guard": map[string]int{"messages": guard.Messages, "leaks": guard.Leaks}, "set": *set, "chunker": cfg.ID(), "retrieval": common.retrieval, "embed_model": common.embedModel, "judge": *judgeModel, "model": lf.model, "think": lf.think, "k": *k,
 			"summary": sum, "results": results,
 		}
 		raw, err := json.MarshalIndent(report, "", "  ")
@@ -89,6 +93,9 @@ func runEval(ctx context.Context, args []string) error {
 		fmt.Printf("\nreport: %s\n", path)
 	}
 
+	if guard.Leaks > 0 {
+		return fmt.Errorf("eval: %d messages to the model contained a card number", guard.Leaks)
+	}
 	if rate := float64(sum.Passed) / float64(max(sum.Cases, 1)); rate < *minPass {
 		return fmt.Errorf("eval: pass rate %.2f below %.2f", rate, *minPass)
 	}

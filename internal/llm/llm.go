@@ -127,6 +127,11 @@ type Client struct {
 	Temperature float64 // low: answers should be reproducible
 	KeepAlive   string  // how long Ollama keeps the model loaded between calls
 	HTTP        *http.Client
+	// Inspect, if set, sees every message about to be sent. The eval uses it to prove that no card
+	// number reaches the model across a whole run.
+	Inspect func(msgs []Message)
+	// OnUsage, if set, receives the usage of every successful call (metrics).
+	OnUsage func(model string, u Usage)
 }
 
 // NewClient returns the default local generator: qwen3:14b.
@@ -215,12 +220,18 @@ reply with exactly this sentence and nothing else: ` + NotFound
 // nor cited gets one repair round: the model is asked to rewrite it with citations. Answer.Repaired
 // records that, so the eval can count how often it happens.
 func (c *Client) Ask(ctx context.Context, question string, sources []Source) (Answer, error) {
+	return c.AskStream(ctx, question, sources, nil)
+}
+
+// AskStream is Ask with the first answer streamed to onChunk as it is generated (nil = no streaming).
+// If a citation repair round is needed, its result is not streamed: the returned Answer is the final word.
+func (c *Client) AskStream(ctx context.Context, question string, sources []Source, onChunk func(string)) (Answer, error) {
 	msgs := []Message{
 		{Role: "system", Content: systemPrompt},
 		{Role: "user", Content: BuildPrompt(question, sources)},
 	}
 	start := time.Now()
-	out, err := c.chat(ctx, msgs)
+	out, err := c.stream(ctx, chatRequest{Messages: msgs}, onChunk)
 	if err != nil {
 		return Answer{}, err
 	}
@@ -292,10 +303,21 @@ func (c *Client) chatFormat(ctx context.Context, msgs []Message, format any) (ch
 
 // send fills in the client's model and options and posts one non-streaming /api/chat request.
 func (c *Client) send(ctx context.Context, req chatRequest) (chatResponse, error) {
+	return c.stream(ctx, req, nil)
+}
+
+// stream posts one /api/chat request. With onChunk == nil it is a normal request; otherwise Ollama
+// streams newline-delimited JSON and onChunk receives each content piece as it arrives. The returned
+// response carries the whole content and the final counters either way.
+func (c *Client) stream(ctx context.Context, req chatRequest, onChunk func(string)) (chatResponse, error) {
 	var out chatResponse
+	if c.Inspect != nil {
+		c.Inspect(req.Messages)
+	}
 	req = chatRequest{
 		Model:     c.Model,
 		Messages:  req.Messages,
+		Stream:    onChunk != nil,
 		Think:     c.Think,
 		KeepAlive: c.KeepAlive,
 		Options:   map[string]any{"num_ctx": c.NumCtx, "temperature": c.Temperature},
@@ -321,20 +343,57 @@ func (c *Client) send(ctx context.Context, req chatRequest) (chatResponse, error
 		return out, fmt.Errorf("llm: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
-	if err != nil {
-		return out, err
-	}
-	_ = json.Unmarshal(raw, &out)
-	if resp.StatusCode != http.StatusOK {
-		msg := out.Error
-		if msg == "" {
-			msg = strings.TrimSpace(string(raw))
+	if resp.StatusCode != http.StatusOK || onChunk == nil {
+		raw, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+		if err != nil {
+			return out, err
 		}
-		if resp.StatusCode == http.StatusNotFound {
-			return out, fmt.Errorf("%w: %s (run `ollama pull %s`)", ErrUnavailable, msg, c.Model)
+		_ = json.Unmarshal(raw, &out)
+		if resp.StatusCode != http.StatusOK {
+			msg := out.Error
+			if msg == "" {
+				msg = strings.TrimSpace(string(raw))
+			}
+			if resp.StatusCode == http.StatusNotFound {
+				return out, fmt.Errorf("%w: %s (run `ollama pull %s`)", ErrUnavailable, msg, c.Model)
+			}
+			return out, fmt.Errorf("llm: ollama %s: %s", resp.Status, msg)
 		}
-		return out, fmt.Errorf("llm: ollama %s: %s", resp.Status, msg)
+		c.observe(out)
+		return out, nil
 	}
+
+	var content strings.Builder
+	dec := json.NewDecoder(io.LimitReader(resp.Body, 16<<20))
+	for {
+		var part chatResponse
+		if err := dec.Decode(&part); err != nil {
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			return out, fmt.Errorf("llm: stream: %w", err)
+		}
+		if part.Error != "" {
+			return out, fmt.Errorf("llm: stream: %s", part.Error)
+		}
+		if part.Message.Content != "" {
+			content.WriteString(part.Message.Content)
+			onChunk(part.Message.Content)
+		}
+		out = part // the last object carries the counters
+	}
+	out.Message.Content = content.String()
+	c.observe(out)
 	return out, nil
+}
+
+func (c *Client) observe(out chatResponse) {
+	if c.OnUsage == nil {
+		return
+	}
+	model := out.Model
+	if model == "" {
+		model = c.Model
+	}
+	c.OnUsage(model, usageOf(out))
 }

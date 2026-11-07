@@ -4,6 +4,7 @@ package assist
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/romanitalian/paytriage/internal/llm"
@@ -19,6 +20,11 @@ type Retriever interface {
 // Generator is what the assistant needs from the LLM.
 type Generator interface {
 	Ask(ctx context.Context, question string, sources []llm.Source) (llm.Answer, error)
+}
+
+// StreamGenerator is a Generator that can also stream its answer.
+type StreamGenerator interface {
+	AskStream(ctx context.Context, question string, sources []llm.Source, onChunk func(string)) (llm.Answer, error)
 }
 
 // Assistant answers on-call questions.
@@ -46,6 +52,13 @@ var ErrPANLeak = errors.New("assist: card number found after redaction, request 
 
 // Ask runs the full flow.
 func (a *Assistant) Ask(ctx context.Context, question string) (Result, error) {
+	return a.AskStream(ctx, question, nil)
+}
+
+// AskStream runs the full flow and, when the generator can stream, calls onPartial with the whole
+// answer so far, redaction tokens already restored (so a token split across chunks never shows half
+// a placeholder for long). The returned Result is the final answer either way.
+func (a *Assistant) AskStream(ctx context.Context, question string, onPartial func(string)) (Result, error) {
 	res := Result{Question: question}
 	r := redact.New()
 	q := r.Redact(question)
@@ -89,7 +102,16 @@ func (a *Assistant) Ask(ctx context.Context, question string) (Result, error) {
 	}
 
 	start = time.Now()
-	ans, err := a.LLM.Ask(ctx, q, sources)
+	var ans llm.Answer
+	if sg, ok := a.LLM.(StreamGenerator); ok && onPartial != nil {
+		var acc strings.Builder
+		ans, err = sg.AskStream(ctx, q, sources, func(chunk string) {
+			acc.WriteString(chunk)
+			onPartial(r.Restore(acc.String()))
+		})
+	} else {
+		ans, err = a.LLM.Ask(ctx, q, sources)
+	}
 	if err != nil {
 		return res, err
 	}

@@ -168,3 +168,29 @@ func TestAskNoRepairForNotFound(t *testing.T) {
 		t.Fatalf("calls=%d answer=%+v err=%v", calls, a, err)
 	}
 }
+
+func TestAskStream(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req chatRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		if !req.Stream {
+			t.Error("stream flag not set")
+		}
+		enc := json.NewEncoder(w)
+		for _, piece := range []string{"Enable failover ", "for affected ", "merchants [1]."} {
+			_ = enc.Encode(map[string]any{"model": "m", "message": map[string]any{"role": "assistant", "content": piece}, "done": false})
+		}
+		_ = enc.Encode(map[string]any{"model": "m", "message": map[string]any{"role": "assistant", "content": ""}, "done": true, "eval_count": 9, "eval_duration": int64(1e9)})
+	}))
+	defer srv.Close()
+	c := NewClient()
+	c.BaseURL = srv.URL
+	var pieces []string
+	a, err := c.AskStream(context.Background(), "q", testSources, func(s string) { pieces = append(pieces, s) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pieces) != 3 || a.Text() != "Enable failover for affected merchants[1]." || a.Usage.OutputTokens != 9 {
+		t.Fatalf("pieces=%v text=%q usage=%+v", pieces, a.Text(), a.Usage)
+	}
+}
