@@ -144,30 +144,52 @@ func NewClient() *Client {
 	}
 }
 
-type chatMessage struct {
-	Role     string `json:"role"`
-	Content  string `json:"content"`
-	Thinking string `json:"thinking,omitempty"`
+// Message is one chat message in Ollama's /api/chat format.
+type Message struct {
+	Role      string     `json:"role"` // system | user | assistant | tool
+	Content   string     `json:"content"`
+	Thinking  string     `json:"thinking,omitempty"`
+	ToolCalls []ToolCall `json:"tool_calls,omitempty"` // assistant asking for tools
+	ToolName  string     `json:"tool_name,omitempty"`  // role "tool": which tool this result answers
+}
+
+// ToolCall is one tool invocation requested by the model.
+type ToolCall struct {
+	Function struct {
+		Name      string          `json:"name"`
+		Arguments json.RawMessage `json:"arguments"`
+	} `json:"function"`
+}
+
+// ToolDef declares a tool to the model (JSON-schema parameters).
+type ToolDef struct {
+	Type     string `json:"type"` // "function"
+	Function struct {
+		Name        string         `json:"name"`
+		Description string         `json:"description"`
+		Parameters  map[string]any `json:"parameters"`
+	} `json:"function"`
 }
 
 type chatRequest struct {
 	Model     string         `json:"model"`
-	Messages  []chatMessage  `json:"messages"`
+	Messages  []Message      `json:"messages"`
 	Stream    bool           `json:"stream"`
 	Think     bool           `json:"think"`
 	KeepAlive string         `json:"keep_alive,omitempty"`
 	Options   map[string]any `json:"options,omitempty"`
 	Format    any            `json:"format,omitempty"` // JSON schema for structured output
+	Tools     []ToolDef      `json:"tools,omitempty"`
 }
 
 type chatResponse struct {
-	Model           string      `json:"model"`
-	Message         chatMessage `json:"message"`
-	PromptEvalCount int         `json:"prompt_eval_count"`
-	EvalCount       int         `json:"eval_count"`
-	LoadDuration    int64       `json:"load_duration"` // nanoseconds
-	EvalDuration    int64       `json:"eval_duration"`
-	Error           string      `json:"error"`
+	Model           string  `json:"model"`
+	Message         Message `json:"message"`
+	PromptEvalCount int     `json:"prompt_eval_count"`
+	EvalCount       int     `json:"eval_count"`
+	LoadDuration    int64   `json:"load_duration"` // nanoseconds
+	EvalDuration    int64   `json:"eval_duration"`
+	Error           string  `json:"error"`
 }
 
 // BuildPrompt renders the user message: numbered sources, then the question.
@@ -193,7 +215,7 @@ reply with exactly this sentence and nothing else: ` + NotFound
 // nor cited gets one repair round: the model is asked to rewrite it with citations. Answer.Repaired
 // records that, so the eval can count how often it happens.
 func (c *Client) Ask(ctx context.Context, question string, sources []Source) (Answer, error) {
-	msgs := []chatMessage{
+	msgs := []Message{
 		{Role: "system", Content: systemPrompt},
 		{Role: "user", Content: BuildPrompt(question, sources)},
 	}
@@ -207,8 +229,8 @@ func (c *Client) Ask(ctx context.Context, question string, sources []Source) (An
 
 	if !ans.NotFound && len(ans.CitedSources()) == 0 && len(sources) > 0 {
 		msgs = append(msgs,
-			chatMessage{Role: "assistant", Content: out.Message.Content},
-			chatMessage{Role: "user", Content: repairPrompt})
+			Message{Role: "assistant", Content: out.Message.Content},
+			Message{Role: "user", Content: repairPrompt})
 		fixed, err := c.chat(ctx, msgs)
 		if err != nil {
 			return Answer{}, err
@@ -236,14 +258,14 @@ func usageOf(out chatResponse) Usage {
 }
 
 // chat sends one non-streaming /api/chat request.
-func (c *Client) chat(ctx context.Context, msgs []chatMessage) (chatResponse, error) {
+func (c *Client) chat(ctx context.Context, msgs []Message) (chatResponse, error) {
 	return c.chatFormat(ctx, msgs, nil)
 }
 
 // JSON sends a system and a user message and decodes the model's reply, constrained to schema
 // (Ollama structured outputs), into out. Used by the eval judge.
 func (c *Client) JSON(ctx context.Context, system, user string, schema, out any) (Usage, error) {
-	resp, err := c.chatFormat(ctx, []chatMessage{{Role: "system", Content: system}, {Role: "user", Content: user}}, schema)
+	resp, err := c.chatFormat(ctx, []Message{{Role: "system", Content: system}, {Role: "user", Content: user}}, schema)
 	if err != nil {
 		return Usage{}, err
 	}
@@ -253,15 +275,32 @@ func (c *Client) JSON(ctx context.Context, system, user string, schema, out any)
 	return usageOf(resp), nil
 }
 
-func (c *Client) chatFormat(ctx context.Context, msgs []chatMessage, format any) (chatResponse, error) {
+// ChatTools sends a conversation with tool definitions and returns the model's next message,
+// which either asks for tools (ToolCalls) or answers (Content). Used by the agent's loop.
+func (c *Client) ChatTools(ctx context.Context, msgs []Message, tools []ToolDef) (Message, Usage, error) {
+	out, err := c.send(ctx, chatRequest{Messages: msgs, Tools: tools})
+	if err != nil {
+		return Message{}, Usage{}, err
+	}
+	out.Message.Content = strings.TrimSpace(thinkRe.ReplaceAllString(out.Message.Content, ""))
+	return out.Message, usageOf(out), nil
+}
+
+func (c *Client) chatFormat(ctx context.Context, msgs []Message, format any) (chatResponse, error) {
+	return c.send(ctx, chatRequest{Messages: msgs, Format: format})
+}
+
+// send fills in the client's model and options and posts one non-streaming /api/chat request.
+func (c *Client) send(ctx context.Context, req chatRequest) (chatResponse, error) {
 	var out chatResponse
-	req := chatRequest{
+	req = chatRequest{
 		Model:     c.Model,
-		Messages:  msgs,
+		Messages:  req.Messages,
 		Think:     c.Think,
 		KeepAlive: c.KeepAlive,
 		Options:   map[string]any{"num_ctx": c.NumCtx, "temperature": c.Temperature},
-		Format:    format,
+		Format:    req.Format,
+		Tools:     req.Tools,
 	}
 	body, err := json.Marshal(req)
 	if err != nil {

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 
+	"github.com/romanitalian/paytriage/internal/agent"
 	"github.com/romanitalian/paytriage/internal/assist"
 	"github.com/romanitalian/paytriage/internal/eval"
 	"github.com/romanitalian/paytriage/internal/judge"
@@ -23,4 +24,17 @@ func (g judgeGrader) Grade(ctx context.Context, c eval.Case, res assist.Result) 
 	}
 	sup, n := gr.SupportedClaims()
 	return gr.FactRecall(), sup, n, gr.Notes, nil
+}
+
+// GradeDiagnosis grades an agent diagnosis: key facts over its answer and sources, then the root cause.
+func (g judgeGrader) GradeDiagnosis(ctx context.Context, c eval.Case, d agent.Diagnosis) (float64, bool, string, error) {
+	gr, err := g.j.Grade(ctx, judge.Input{Question: c.Question, KeyFacts: c.KeyFacts, Answer: d.Answer, Sources: d.Sources})
+	if err != nil {
+		return 0, false, "", err
+	}
+	ok, reason, err := g.j.GradeRootCause(ctx, c.RootCause, d.Text+"\n\nRoot cause (structured): "+d.Structured.RootCause)
+	if err != nil {
+		return 0, false, "", err
+	}
+	return gr.FactRecall(), ok, reason, nil
 }

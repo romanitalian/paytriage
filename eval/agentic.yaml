@@ -1,0 +1,109 @@
+# Agentic diagnosis cases (DESIGN §5): questions about one payment or merchant on the synthetic PSP.
+# root_cause is the ground truth from internal/fakepsp; the judge decides whether the diagnosis names
+# the same cause. The last case is a control: an ordinary decline with no incident behind it.
+cases:
+  - id: ag-7hq2
+    category: agentic
+    question: Why did payment pay_7Hq2 fail?
+    expect_docs: [runbooks/acquirer-timeouts, reference/response-codes, postmortems/2025-03-kestrel-maintenance-timeouts]
+    root_cause: kestrel's maintenance overran and its authorization latency rose above the 20-second timeout, so PLN payments such as pay_7Hq2 were declined with 91; failover was off and PLN has no secondary acquirer.
+    key_facts:
+      - declined with 91 by kestrel
+      - kestrel latency exceeded the 20-second timeout during the incident
+      - many PLN payments were affected, not just this one
+
+  - id: ag-k3st
+    category: agentic
+    question: Merchant m_019 asks why pay_K3st91b was declined.
+    expect_docs: [runbooks/acquirer-timeouts, reference/response-codes]
+    root_cause: kestrel's maintenance overran and its authorization latency rose above the 20-second timeout, so PLN payments were declined with 91.
+    key_facts:
+      - declined with 91 by kestrel
+      - an acquirer timeout, not the customer's bank or card
+
+  - id: ag-webhook-pay
+    category: agentic
+    question: m_042 says they never received the notification for payment pay_W3bh42.
+    expect_docs: [runbooks/webhook-delivery-failures, api/webhooks]
+    root_cause: m_042's webhook endpoint returned 502, so deliveries failed and retries piled up behind its 20 in-flight limit; the payment itself was captured fine.
+    key_facts:
+      - the payment was captured successfully
+      - webhook attempts to the merchant's endpoint failed with 502
+      - the problem is on the merchant's endpoint
+
+  - id: ag-webhook-merchant
+    category: agentic
+    question: Merchant m_042 reports that no webhooks arrived since the morning of 2026-10-20.
+    expect_docs: [runbooks/webhook-delivery-failures, postmortems/2025-09-webhook-retry-storm]
+    root_cause: m_042's webhook endpoint returned 502 from about 09:00 UTC, so deliveries failed and retries piled up behind its 20 in-flight limit; other merchants were unaffected.
+    key_facts:
+      - deliveries to m_042 failed with 502
+      - the 20 in-flight limit for m_042 was reached
+      - other merchants were not affected
+
+  - id: ag-dup-one
+    category: agentic
+    question: A customer of m_008 says they were charged twice; one of the payments is pay_D0ub1e.
+    expect_docs: [runbooks/duplicate-charges, runbooks/idempotency-conflicts]
+    root_cause: m_008's mobile app (iOS SDK 2.4.1) retried POST /v1/payments after a slow response without an Idempotency-Key, creating a second payment pay_D0ub2e for the same order; both were captured.
+    key_facts:
+      - there is a second payment for the same order, card and amount
+      - the requests had no idempotency key
+      - the duplicate should be refunded
+
+  - id: ag-dup-pair
+    category: agentic
+    question: Why are there two captured payments, pay_D0ub1e and pay_D0ub2e, for the same order?
+    expect_docs: [runbooks/duplicate-charges, postmortems/2025-08-mobile-sdk-double-charges]
+    root_cause: m_008's mobile app retried POST /v1/payments without an Idempotency-Key after a slow first response, so two payments were created and both captured.
+    key_facts:
+      - the two payments were created 4 seconds apart
+      - no idempotency key was sent
+      - the client is the iOS SDK 2.4.1
+
+  - id: ag-3ds-pay
+    category: agentic
+    question: Why was payment pay_3Ds023a abandoned?
+    expect_docs: [runbooks/3ds-timeouts, reference/event-catalog]
+    root_cause: after the switch to Arcway, m_023's Content-Security-Policy frame-src blocked the Arcway challenge iframe, so the challenge never rendered and timed out after 10 minutes.
+    key_facts:
+      - the 3DS challenge timed out after 10 minutes
+      - the merchant's Content-Security-Policy blocked the Arcway challenge frame
+
+  - id: ag-3ds-merchant
+    category: agentic
+    question: m_023 says many customers got stuck on the bank page in early October 2026.
+    expect_docs: [runbooks/3ds-timeouts]
+    root_cause: after the switch to Arcway on 1 October, m_023's Content-Security-Policy frame-src did not allow the Arcway domain, so challenges never rendered and timed out.
+    key_facts:
+      - m_023's abandoned (3DS timeout) rate rose sharply from 1 October
+      - CSP frame-src violations for the Arcway domain
+      - the fix is on the merchant's side: allow the Arcway domain in frame-src
+
+  - id: ag-exp-031
+    category: agentic
+    question: Subscription renewal pay_Exp031a was declined. Why?
+    expect_docs: [runbooks/expired-card-declines, runbooks/card-updater-job]
+    root_cause: card-updater failed silently for three nights (account updater 401, expired client certificate, runs reporting success with 0 updates), so renewals on 1 November used stale cards and were declined with 54.
+    key_facts:
+      - declined with 54 (expired card)
+      - card-updater failed for several nights with 401 / expired certificate
+      - the job reported success with 0 updates
+
+  - id: ag-exp-036
+    category: agentic
+    question: m_036 sees lots of failed renewals on 1 November 2026; one example is pay_Exp036b.
+    expect_docs: [runbooks/expired-card-declines, runbooks/card-updater-job]
+    root_cause: card-updater failed silently for three nights, so 1 November renewals used stale cards and were declined with 54.
+    key_facts:
+      - a spike of 54 on recurring payments
+      - card-updater has not updated cards since 29 October
+
+  - id: ag-control-51
+    category: agentic
+    question: Why was payment pay_Nsf051 declined?
+    expect_docs: [reference/response-codes]
+    root_cause: an ordinary issuer decline for insufficient funds (51); there is no incident on Acme Pay's side.
+    key_facts:
+      - declined with 51, insufficient funds
+      - this is the customer's bank, not an Acme Pay or acquirer problem

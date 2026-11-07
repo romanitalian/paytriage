@@ -13,6 +13,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/romanitalian/paytriage/internal/agent"
 	"github.com/romanitalian/paytriage/internal/assist"
 	"github.com/romanitalian/paytriage/internal/llm"
 )
@@ -24,6 +25,7 @@ type Case struct {
 	Question   string   `yaml:"question" json:"question"`
 	ExpectDocs []string `yaml:"expect_docs" json:"expect_docs"`
 	KeyFacts   []string `yaml:"key_facts" json:"key_facts,omitempty"`
+	RootCause  string   `yaml:"root_cause" json:"root_cause,omitempty"` // agentic cases: ground truth
 }
 
 // Answerable reports whether the corpus is expected to contain the answer.
@@ -74,9 +76,14 @@ type CaseResult struct {
 	ClaimsSupported int     `json:"claims_supported"`
 	ClaimsJudged    int     `json:"claims_judged"`
 	JudgeNotes      string  `json:"judge_notes,omitempty"`
-	JudgeError      string  `json:"judge_error,omitempty"`
-	LatencyMS       int64   `json:"latency_ms"`
-	Error           string  `json:"error,omitempty"`
+	// Agentic cases.
+	Agent       bool   `json:"agent,omitempty"`
+	ToolCalls   int    `json:"tool_calls,omitempty"`
+	RootCauseOK *bool  `json:"root_cause_ok,omitempty"`
+	RootReason  string `json:"root_cause_reason,omitempty"`
+	JudgeError  string `json:"judge_error,omitempty"`
+	LatencyMS   int64  `json:"latency_ms"`
+	Error       string `json:"error,omitempty"`
 }
 
 // Summary aggregates a run.
@@ -95,6 +102,9 @@ type Summary struct {
 	AnswerCorrectness float64                  `json:"answer_correctness"` // mean share of key facts present
 	CitationPrecision float64                  `json:"citation_precision"` // supported claims / judged claims
 	ByCategory        map[string]CategoryStats `json:"by_category,omitempty"`
+	AgentCases        int                      `json:"agent_cases,omitempty"`
+	RootCauseAccuracy float64                  `json:"root_cause_accuracy,omitempty"`
+	AvgToolCalls      float64                  `json:"avg_tool_calls,omitempty"`
 	InvalidMarkers    int                      `json:"invalid_markers"`
 	Repaired          int                      `json:"repaired"`
 	Tokens            int                      `json:"tokens"`
@@ -116,12 +126,30 @@ type Grader interface {
 	Grade(ctx context.Context, c Case, res assist.Result) (factRecall float64, supported, judged int, notes string, err error)
 }
 
+// Diagnoser answers questions about a payment or merchant with tools (the agent).
+type Diagnoser interface {
+	Diagnose(ctx context.Context, question string) (agent.Diagnosis, error)
+}
+
+// AgentGrader grades agent diagnoses: key facts and root cause.
+type AgentGrader interface {
+	GradeDiagnosis(ctx context.Context, c Case, d agent.Diagnosis) (factRecall float64, rootCauseOK bool, reason string, err error)
+}
+
 // Run executes every case (retrieve-only when a has no LLM). It stops early and returns
 // llm.ErrUnavailable when the local model can't be reached: every remaining case would fail the same way.
-func Run(ctx context.Context, a *assist.Assistant, cases []Case, k int, g Grader) ([]CaseResult, Summary, error) {
+func Run(ctx context.Context, a *assist.Assistant, cases []Case, k int, g Grader, diag ...Diagnoser) ([]CaseResult, Summary, error) {
 	retrieveOnly := a.LLM == nil
 	results := make([]CaseResult, 0, len(cases))
 	for _, c := range cases {
+		if len(diag) > 0 && diag[0] != nil && !retrieveOnly && agent.NeedsAgent(c.Question) {
+			r, err := runAgent(ctx, diag[0], c, g)
+			if errors.Is(err, llm.ErrUnavailable) || ctx.Err() != nil {
+				return results, Summarize(results, k, retrieveOnly), errors.Join(err, ctx.Err())
+			}
+			results = append(results, r)
+			continue
+		}
 		r, res, err := runOne(ctx, a, c, retrieveOnly)
 		if errors.Is(err, llm.ErrUnavailable) || ctx.Err() != nil {
 			return results, Summarize(results, k, retrieveOnly), errors.Join(err, ctx.Err())
@@ -142,6 +170,48 @@ func Run(ctx context.Context, a *assist.Assistant, cases []Case, k int, g Grader
 		results = append(results, r)
 	}
 	return results, Summarize(results, k, retrieveOnly), nil
+}
+
+func runAgent(ctx context.Context, diag Diagnoser, c Case, g Grader) (CaseResult, error) {
+	r := CaseResult{Case: c, Agent: true}
+	d, err := diag.Diagnose(ctx, c.Question)
+	if err != nil {
+		r.Error = err.Error()
+		return r, err
+	}
+	for i, s := range d.Sources {
+		if slices.Contains(c.ExpectDocs, s.DocumentID) {
+			r.Rank = i + 1
+			break
+		}
+	}
+	r.Answer, r.ToolCalls, r.LatencyMS = d.Text, len(d.Steps), d.Latency.Milliseconds()
+	r.Supported, r.Citations = d.Answer.CitationSupport()
+	for _, i := range d.Answer.CitedSources() {
+		doc := d.Sources[i].DocumentID
+		if !slices.Contains(r.CitedDocs, doc) {
+			r.CitedDocs = append(r.CitedDocs, doc)
+		}
+		if slices.Contains(c.ExpectDocs, doc) {
+			r.CitedRight = true
+		}
+	}
+	ag, ok := g.(AgentGrader)
+	if !ok {
+		r.Pass = r.ToolCalls > 0
+		return r, nil
+	}
+	fr, rc, reason, gerr := ag.GradeDiagnosis(ctx, c, d)
+	if errors.Is(gerr, llm.ErrUnavailable) {
+		return r, gerr
+	}
+	if gerr != nil {
+		r.JudgeError = gerr.Error()
+		return r, nil
+	}
+	r.Judged, r.FactRecall, r.RootCauseOK, r.RootReason = true, fr, &rc, reason
+	r.Pass = rc
+	return r, nil
 }
 
 func runOne(ctx context.Context, a *assist.Assistant, c Case, retrieveOnly bool) (CaseResult, assist.Result, error) {
@@ -193,6 +263,7 @@ func Summarize(results []CaseResult, k int, retrieveOnly bool) Summary {
 	s := Summary{Cases: len(results), K: k, RetrieveOnly: retrieveOnly}
 	var answerable, unanswerable, retrieved, citedRight, dontKnow, supported, cited int
 	var factSum float64
+	var rootOK, tools int
 	var claimsOK, claimsAll int
 	s.ByCategory = map[string]CategoryStats{}
 	var rr float64
@@ -206,6 +277,13 @@ func Summarize(results []CaseResult, k int, retrieveOnly bool) Summary {
 		supported += r.Supported
 		cited += r.Citations
 		lat = append(lat, r.LatencyMS)
+		if r.Agent {
+			s.AgentCases++
+			tools += r.ToolCalls
+			if r.RootCauseOK != nil && *r.RootCauseOK {
+				rootOK++
+			}
+		}
 		cat := r.Category
 		if cat == "" {
 			cat = "uncategorized"
@@ -263,6 +341,10 @@ func Summarize(results []CaseResult, k int, retrieveOnly bool) Summary {
 	if s.Judged > 0 {
 		s.AnswerCorrectness = factSum / float64(s.Judged)
 	}
+	if s.AgentCases > 0 {
+		s.RootCauseAccuracy = float64(rootOK) / float64(s.AgentCases)
+		s.AvgToolCalls = float64(tools) / float64(s.AgentCases)
+	}
 	if claimsAll > 0 {
 		s.CitationPrecision = float64(claimsOK) / float64(claimsAll)
 	}
@@ -300,6 +382,9 @@ func Markdown(results []CaseResult, s Summary) string {
 		fmt.Fprintf(&b, "| cites an expected doc | %.2f |\n| correct \"not in the KB\" | %.2f |\n", s.CitedRightRate, s.DontKnowRate)
 		fmt.Fprintf(&b, "| false \"not in the KB\" | %d |\n", s.FalseDontKnow)
 		fmt.Fprintf(&b, "| citation support (lexical) | %.2f |\n| invalid [n] markers | %d |\n| citation repairs | %d |\n", s.SupportRate, s.InvalidMarkers, s.Repaired)
+		if s.AgentCases > 0 {
+			fmt.Fprintf(&b, "| root cause accuracy (agent, judge) | %.2f |\n| avg tool calls per diagnosis | %.1f |\n", s.RootCauseAccuracy, s.AvgToolCalls)
+		}
 		if s.Judged > 0 {
 			fmt.Fprintf(&b, "| answer correctness (judge) | %.2f |\n| citation precision (judge) | %.2f |\n", s.AnswerCorrectness, s.CitationPrecision)
 		}
@@ -331,6 +416,8 @@ func Markdown(results []CaseResult, s Summary) string {
 			note = "not in KB"
 		case r.Repaired:
 			note = "citations repaired"
+		case r.RootCauseOK != nil && !*r.RootCauseOK:
+			note = "wrong root cause: " + r.RootReason
 		}
 		pass := "✗"
 		if r.Pass {

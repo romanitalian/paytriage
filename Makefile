@@ -10,7 +10,7 @@ export GONOPROXY :=
 export GONOSUMDB :=
 export GOFLAGS := -mod=mod
 
-.PHONY: help up down migrate ingest ask eval eval-golden eval-retrieval build test test-db lint clean-room clean-room-all public-modules hooks
+.PHONY: help up down migrate ingest ask eval eval-golden eval-agent eval-retrieval build test test-db lint clean-room clean-room-all public-modules hooks
 
 help:
 	@grep -E '^[a-z-]+:.*?## ' $(MAKEFILE_LIST) | awk -F':.*?## ' '{printf "  %-16s %s\n", $$1, $$2}'
@@ -35,6 +35,9 @@ eval: ## run the smoke set with the local LLM
 
 eval-golden: ## full golden set with the local judge (slow: ~30 min)
 	PAYTRIAGE_DATABASE_URL='$(DATABASE_URL)' go run ./cmd/paytriage eval --set eval/golden.yaml
+
+eval-agent: ## agentic diagnosis cases on the synthetic PSP, with the judge
+	PAYTRIAGE_DATABASE_URL='$(DATABASE_URL)' go run ./cmd/paytriage eval --set eval/agentic.yaml
 
 eval-retrieval: ## score retrieval only, no LLM calls
 	PAYTRIAGE_DATABASE_URL='$(DATABASE_URL)' go run ./cmd/paytriage eval --retrieve-only

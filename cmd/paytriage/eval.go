@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/romanitalian/paytriage/internal/agent"
 	"github.com/romanitalian/paytriage/internal/assist"
 	"github.com/romanitalian/paytriage/internal/eval"
 	"github.com/romanitalian/paytriage/internal/judge"
@@ -57,7 +58,11 @@ func runEval(ctx context.Context, args []string) error {
 		j.LLM.Model = *judgeModel
 		grader = judgeGrader{j: j}
 	}
-	results, sum, err := eval.Run(ctx, a, cases, *k, grader)
+	var diag eval.Diagnoser
+	if !*retrieveOnly {
+		diag = &agent.Agent{LLM: lf.client(), PSP: newPSP(), Retriever: ret}
+	}
+	results, sum, err := eval.Run(ctx, a, cases, *k, grader, diag)
 	if err != nil {
 		return fmt.Errorf("eval stopped after %d of %d cases: %w (or use --retrieve-only)", len(results), len(cases), err)
 	}

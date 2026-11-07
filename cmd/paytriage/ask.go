@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/romanitalian/paytriage/internal/agent"
 	"github.com/romanitalian/paytriage/internal/assist"
 	"github.com/romanitalian/paytriage/internal/llm"
 	"github.com/romanitalian/paytriage/internal/store"
@@ -25,6 +26,7 @@ func runAsk(ctx context.Context, args []string) error {
 	k := fs.Int("k", 8, "chunks to retrieve")
 	var lf llmFlags
 	lf.register(fs)
+	noAgent := fs.Bool("no-agent", false, "answer from documents only, even if the question names a payment or merchant")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -43,6 +45,18 @@ func runAsk(ctx context.Context, args []string) error {
 	ret, err := common.retriever(st, *k)
 	if err != nil {
 		return err
+	}
+	if !*retrieveOnly && !*noAgent && agent.NeedsAgent(question) {
+		ag := &agent.Agent{LLM: lf.client(), PSP: newPSP(), Retriever: ret}
+		d, err := ag.Diagnose(ctx, question)
+		if err != nil {
+			return err
+		}
+		if err := printDiagnosis(os.Stdout, d, *explain); err != nil {
+			return err
+		}
+		slog.Info("ask: agent", "turns", d.Turns, "tool_calls", len(d.Steps), "latency", d.Latency.Round(time.Millisecond), "redacted", d.Redacted)
+		return nil
 	}
 	a := &assist.Assistant{Retriever: ret}
 	if !*retrieveOnly {

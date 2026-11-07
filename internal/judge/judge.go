@@ -201,3 +201,34 @@ func (j *Judge) Grade(ctx context.Context, in Input) (Grade, error) {
 	}
 	return g, nil
 }
+
+const rootCauseSystem = `You check whether a diagnosis of a payment problem found the right root cause.
+You get the EXPECTED root cause (ground truth) and the DIAGNOSIS written by an assistant.
+same_cause is true when the diagnosis names the same main mechanism and the same failing party
+(for example: the same acquirer timing out; the merchant's endpoint failing; a client retrying without an
+idempotency key; a merchant's CSP blocking the 3DS frame; the card updater failing). Missing secondary details
+is fine. Naming only the symptom (such as "declined with 91") without the mechanism is not enough, unless the
+expected cause is itself an ordinary decline. A diagnosis that blames a different party is wrong.
+First give a one-sentence reason, then the verdict. JSON only.`
+
+var rootCauseSchema = map[string]any{
+	"type": "object",
+	"properties": map[string]any{
+		"reason":     map[string]any{"type": "string"},
+		"same_cause": map[string]any{"type": "boolean"},
+	},
+	"required": []string{"reason", "same_cause"},
+}
+
+// GradeRootCause decides whether a diagnosis names the expected root cause.
+func (j *Judge) GradeRootCause(ctx context.Context, expected, diagnosis string) (bool, string, error) {
+	var out struct {
+		Reason    string `json:"reason"`
+		SameCause bool   `json:"same_cause"`
+	}
+	prompt := fmt.Sprintf("EXPECTED ROOT CAUSE:\n%s\n\nDIAGNOSIS:\n%s", expected, diagnosis)
+	if _, err := j.LLM.JSON(ctx, rootCauseSystem, prompt, rootCauseSchema, &out); err != nil {
+		return false, "", err
+	}
+	return out.SameCause, out.Reason, nil
+}

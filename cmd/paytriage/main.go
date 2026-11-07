@@ -23,7 +23,7 @@ const usage = `paytriage — on-call assistant for payment incidents
 usage:
   paytriage migrate                      apply database migrations
   paytriage ingest [flags]               load corpus/ into the knowledge base
-  paytriage ask [flags] "question"       answer with citations
+  paytriage ask [flags] "question"       answer with citations; pay_… / m_… → agent with tools
   paytriage eval [flags]                 run a question set (default eval/m1-smoke.yaml)
   paytriage serve                        HTTP API                            (M4)
 
@@ -33,6 +33,7 @@ ask flags:
   --k N             chunks to retrieve (default 8)
   --model NAME      Ollama model for answers (default qwen3:14b)
   --think           let a thinking model reason first (slower)
+  --no-agent        documents only, even when the question names pay_… or m_…
 
 eval flags:
   --set FILE        case file (default eval/m1-smoke.yaml)
