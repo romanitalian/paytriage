@@ -113,3 +113,18 @@ func TestRankKeptOnLLMError(t *testing.T) {
 		t.Fatalf("multi-line error leaked into the table:\n%s", md)
 	}
 }
+
+func TestLoadAgenticSet(t *testing.T) {
+	cases, err := Load("../../eval/agentic.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cases) != 11 {
+		t.Fatalf("%d cases", len(cases))
+	}
+	for _, c := range cases {
+		if c.RootCause == "" || len(c.KeyFacts) == 0 {
+			t.Errorf("%s: root_cause and key_facts are required", c.ID)
+		}
+	}
+}

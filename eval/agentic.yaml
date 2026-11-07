@@ -78,7 +78,7 @@ cases:
     key_facts:
       - m_023's abandoned (3DS timeout) rate rose sharply from 1 October
       - CSP frame-src violations for the Arcway domain
-      - the fix is on the merchant's side: allow the Arcway domain in frame-src
+      - "the fix is on the merchant's side: allow the Arcway domain in frame-src"
 
   - id: ag-exp-031
     category: agentic
