@@ -94,14 +94,34 @@ Learn: why measured quality beats demos; RRF; judge bias and spot-checking by ha
 
 ## M3 · Agent and synthetic PSP (weeks 3–4)
 
-- [ ] `internal/fakepsp`: payments generator, event history, logs, HTTP API (read-only).
-- [ ] Five incident scenarios from DESIGN §4.6 with known root causes.
-- [ ] Diagnosis returns a structured result (cause, evidence events, runbook citations, recommended actions) that the API and UI render.
-- [ ] `internal/agent`: tools from DESIGN §4.5 with strict schemas; manual tool loop, max 6 turns; `search_kb` returns `search_result` blocks so agent answers keep citations.
-- [ ] Router: payment/merchant id in the question → agent mode.
-- [ ] 10 agentic eval cases; metric: root cause accuracy.
+- [x] `internal/fakepsp`: deterministic world (~52k payments over 36 days), event history, merchant settings, provider/merchant stats, logs, read-only HTTP API (GET only).
+- [x] Five incident scenarios from DESIGN §4.6 with known root causes, anchor payments, log clues, and a planted card number in a debug log line (redaction test).
+- [x] Diagnosis returns a structured result (root cause, evidence, actions, merchant-safe reply draft) for the API and UI.
+- [x] `internal/agent`: seven read-only tools with JSON schemas and Go-side argument checks; manual loop, max 6 rounds; every tool result redacted and wrapped as untrusted; citations via the same `[n]` scheme as RAG (local models have no `search_result` blocks).
+- [x] Evidence bundle fetched by code before the loop (payment, events, logs, merchant, merchant warnings); KB query built from the facts.
+- [x] Router: `pay_…` / `m_…` in the question → agent (`ask --no-agent` to skip).
+- [x] 11 agentic eval cases (`eval/agentic.yaml`: 10 + 1 control); metric: root-cause accuracy judged against the PSP's ground truth.
 
 Done when: the assistant correctly explains at least 4 of 5 scenarios, citing both a runbook and tool data.
+Status (2026-11-07, qwen3:14b, judge gemma3:12b): **met** — scenarios 1, 2 and 4 fully, 3 on one of its two questions;
+scenario 5 only by a hedged guess.
+
+| Run | Root cause (judge) | Root cause (hand, strict) | Model tool calls / case | p50 latency |
+|---|---|---|---|---|
+| 1: model fetches everything | 0.82 | 7/11 | 4.4 | 70 s |
+| 2: evidence bundle by code | 0.91 | 8/11 | 0.0 | 53 s |
+
+What the runs taught:
+- Run 1 missed the decisive clues because the model did not read the payment's and merchant's logs (CSP violations,
+  the router's failover note). Fetching that evidence in code fixed the 3DS cases and cut latency.
+- With the bundle, the model made **no** tool calls at all: for single-payment questions a fixed pipeline plus
+  one model call is enough. The agent's loop earns its cost only when the cause sits outside the payment
+  (scenario 5: card-updater logs are not tied to any merchant, and the model guessed instead of checking).
+  Next step: symptom playbooks (e.g. recurring + 54 → card-updater logs) fetched the same way.
+- The judge is lenient on hedged answers ("card-updater may have failed") and was too lenient in run 1
+  (accepted "3DS provider at fault"); it now names the failing party first. Hand checks stay part of every run.
+- One hallucination: in `ag-dup-pair` the model said the two payments used different cards although the
+  fingerprints match.
 
 Learn: tool calling, loop control, when an agent is worth its cost versus a single call.
 
