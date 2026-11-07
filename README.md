@@ -4,7 +4,7 @@
 Ask it why a payment failed or what a decline code means. It answers from runbooks and
 postmortems with citations, and checks the payment itself through read-only tools.
 
-> Status: M1 (basic RAG with citations) built; corpus v1 in progress. See [docs/DESIGN.md](docs/DESIGN.md) and [docs/PLAN.md](docs/PLAN.md).
+> Status: M0–M2 done (local RAG with citations, hybrid retrieval, 45-case golden set with a local judge); M3 (agent + synthetic PSP) next. See [docs/DESIGN.md](docs/DESIGN.md) and [docs/PLAN.md](docs/PLAN.md).
 
 ## Why
 
