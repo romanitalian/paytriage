@@ -20,8 +20,10 @@ import (
 // Case is one question.
 type Case struct {
 	ID         string   `yaml:"id" json:"id"`
+	Category   string   `yaml:"category" json:"category,omitempty"`
 	Question   string   `yaml:"question" json:"question"`
 	ExpectDocs []string `yaml:"expect_docs" json:"expect_docs"`
+	KeyFacts   []string `yaml:"key_facts" json:"key_facts,omitempty"`
 }
 
 // Answerable reports whether the corpus is expected to contain the answer.
@@ -66,8 +68,15 @@ type CaseResult struct {
 	Invalid    int      `json:"invalid_markers"` // [n] pointing at no source
 	Repaired   bool     `json:"repaired"`        // needed a citation repair round
 	Tokens     int      `json:"tokens"`          // prompt + output
-	LatencyMS  int64    `json:"latency_ms"`
-	Error      string   `json:"error,omitempty"`
+	// Judge results (only when a judge ran and the case is answerable).
+	Judged          bool    `json:"judged"`
+	FactRecall      float64 `json:"fact_recall"`
+	ClaimsSupported int     `json:"claims_supported"`
+	ClaimsJudged    int     `json:"claims_judged"`
+	JudgeNotes      string  `json:"judge_notes,omitempty"`
+	JudgeError      string  `json:"judge_error,omitempty"`
+	LatencyMS       int64   `json:"latency_ms"`
+	Error           string  `json:"error,omitempty"`
 }
 
 // Summary aggregates a run.
@@ -81,30 +90,61 @@ type Summary struct {
 	DontKnowRate   float64 `json:"dont_know_rate"`   // unanswerable cases answered "not in the KB"; LLM runs only
 	FalseDontKnow  int     `json:"false_dont_know"`  // answerable cases answered "not in the KB"
 	SupportRate    float64 `json:"citation_support_rate"`
-	InvalidMarkers int     `json:"invalid_markers"`
-	Repaired       int     `json:"repaired"`
-	Tokens         int     `json:"tokens"`
-	P50LatencyMS   int64   `json:"p50_latency_ms"`
-	P95LatencyMS   int64   `json:"p95_latency_ms"`
-	RetrieveOnly   bool    `json:"retrieve_only"`
+	// Judge metrics over answerable, judged cases.
+	Judged            int                      `json:"judged"`
+	AnswerCorrectness float64                  `json:"answer_correctness"` // mean share of key facts present
+	CitationPrecision float64                  `json:"citation_precision"` // supported claims / judged claims
+	ByCategory        map[string]CategoryStats `json:"by_category,omitempty"`
+	InvalidMarkers    int                      `json:"invalid_markers"`
+	Repaired          int                      `json:"repaired"`
+	Tokens            int                      `json:"tokens"`
+	P50LatencyMS      int64                    `json:"p50_latency_ms"`
+	P95LatencyMS      int64                    `json:"p95_latency_ms"`
+	RetrieveOnly      bool                     `json:"retrieve_only"`
+}
+
+// CategoryStats is a per-category roll-up.
+type CategoryStats struct {
+	Cases             int     `json:"cases"`
+	Passed            int     `json:"passed"`
+	AnswerCorrectness float64 `json:"answer_correctness"`
+	judged            int
+}
+
+// Grader grades one answer; *judge.Judge satisfies it through an adapter in the CLI.
+type Grader interface {
+	Grade(ctx context.Context, c Case, res assist.Result) (factRecall float64, supported, judged int, notes string, err error)
 }
 
 // Run executes every case (retrieve-only when a has no LLM). It stops early and returns
 // llm.ErrUnavailable when the local model can't be reached: every remaining case would fail the same way.
-func Run(ctx context.Context, a *assist.Assistant, cases []Case, k int) ([]CaseResult, Summary, error) {
+func Run(ctx context.Context, a *assist.Assistant, cases []Case, k int, g Grader) ([]CaseResult, Summary, error) {
 	retrieveOnly := a.LLM == nil
 	results := make([]CaseResult, 0, len(cases))
 	for _, c := range cases {
-		r, err := runOne(ctx, a, c, retrieveOnly)
+		r, res, err := runOne(ctx, a, c, retrieveOnly)
 		if errors.Is(err, llm.ErrUnavailable) || ctx.Err() != nil {
 			return results, Summarize(results, k, retrieveOnly), errors.Join(err, ctx.Err())
+		}
+		if g != nil && err == nil && !retrieveOnly && c.Answerable() && !r.NotFound {
+			fr, sup, n, notes, gerr := g.Grade(ctx, c, res)
+			if errors.Is(gerr, llm.ErrUnavailable) {
+				return results, Summarize(results, k, retrieveOnly), gerr
+			}
+			if gerr != nil {
+				r.JudgeError = gerr.Error()
+			} else {
+				r.Judged, r.FactRecall, r.ClaimsSupported, r.ClaimsJudged, r.JudgeNotes = true, fr, sup, n, notes
+			}
+		} else if g != nil && !retrieveOnly && c.Answerable() && r.NotFound {
+			r.Judged = true // a false "not in the KB" states none of the facts
 		}
 		results = append(results, r)
 	}
 	return results, Summarize(results, k, retrieveOnly), nil
 }
 
-func runOne(ctx context.Context, a *assist.Assistant, c Case, retrieveOnly bool) (CaseResult, error) {
+func runOne(ctx context.Context, a *assist.Assistant, c Case, retrieveOnly bool) (CaseResult, assist.Result, error) {
 	r := CaseResult{Case: c}
 	res, err := a.Ask(ctx, c.Question)
 	// Retrieval results are kept even when generation failed.
@@ -116,7 +156,7 @@ func runOne(ctx context.Context, a *assist.Assistant, c Case, retrieveOnly bool)
 	}
 	if err != nil {
 		r.Error = err.Error()
-		return r, err
+		return r, res, err
 	}
 	r.NotFound = res.Answer.NotFound
 	r.Answer = res.Text
@@ -145,13 +185,16 @@ func runOne(ctx context.Context, a *assist.Assistant, c Case, retrieveOnly bool)
 	default:
 		r.Pass = r.NotFound && len(r.CitedDocs) == 0
 	}
-	return r, nil
+	return r, res, nil
 }
 
 // Summarize computes the metrics over results.
 func Summarize(results []CaseResult, k int, retrieveOnly bool) Summary {
 	s := Summary{Cases: len(results), K: k, RetrieveOnly: retrieveOnly}
 	var answerable, unanswerable, retrieved, citedRight, dontKnow, supported, cited int
+	var factSum float64
+	var claimsOK, claimsAll int
+	s.ByCategory = map[string]CategoryStats{}
 	var rr float64
 	var lat []int64
 	for _, r := range results {
@@ -163,6 +206,24 @@ func Summarize(results []CaseResult, k int, retrieveOnly bool) Summary {
 		supported += r.Supported
 		cited += r.Citations
 		lat = append(lat, r.LatencyMS)
+		cat := r.Category
+		if cat == "" {
+			cat = "uncategorized"
+		}
+		cs := s.ByCategory[cat]
+		cs.Cases++
+		if r.Pass {
+			cs.Passed++
+		}
+		if r.Judged {
+			s.Judged++
+			factSum += r.FactRecall
+			claimsOK += r.ClaimsSupported
+			claimsAll += r.ClaimsJudged
+			cs.AnswerCorrectness += r.FactRecall
+			cs.judged++
+		}
+		s.ByCategory[cat] = cs
 		if r.Pass {
 			s.Passed++
 		}
@@ -199,6 +260,18 @@ func Summarize(results []CaseResult, k int, retrieveOnly bool) Summary {
 		s.SupportRate = float64(supported) / float64(cited)
 	}
 	s.P50LatencyMS, s.P95LatencyMS = percentile(lat, 50), percentile(lat, 95)
+	if s.Judged > 0 {
+		s.AnswerCorrectness = factSum / float64(s.Judged)
+	}
+	if claimsAll > 0 {
+		s.CitationPrecision = float64(claimsOK) / float64(claimsAll)
+	}
+	for k, cs := range s.ByCategory {
+		if cs.judged > 0 {
+			cs.AnswerCorrectness /= float64(cs.judged)
+		}
+		s.ByCategory[k] = cs
+	}
 	return s
 }
 
@@ -227,9 +300,28 @@ func Markdown(results []CaseResult, s Summary) string {
 		fmt.Fprintf(&b, "| cites an expected doc | %.2f |\n| correct \"not in the KB\" | %.2f |\n", s.CitedRightRate, s.DontKnowRate)
 		fmt.Fprintf(&b, "| false \"not in the KB\" | %d |\n", s.FalseDontKnow)
 		fmt.Fprintf(&b, "| citation support (lexical) | %.2f |\n| invalid [n] markers | %d |\n| citation repairs | %d |\n", s.SupportRate, s.InvalidMarkers, s.Repaired)
+		if s.Judged > 0 {
+			fmt.Fprintf(&b, "| answer correctness (judge) | %.2f |\n| citation precision (judge) | %.2f |\n", s.AnswerCorrectness, s.CitationPrecision)
+		}
 		fmt.Fprintf(&b, "| latency p50 / p95 | %.1f s / %.1f s |\n| tokens | %d |\n", float64(s.P50LatencyMS)/1000, float64(s.P95LatencyMS)/1000, s.Tokens)
 	}
-	b.WriteString("\n| Case | Pass | Rank | Cited | Note |\n|---|---|---|---|---|\n")
+	if len(s.ByCategory) > 1 {
+		b.WriteString("\n| Category | Cases | Passed | Answer correctness |\n|---|---|---|---|\n")
+		cats := make([]string, 0, len(s.ByCategory))
+		for c := range s.ByCategory {
+			cats = append(cats, c)
+		}
+		slices.Sort(cats)
+		for _, c := range cats {
+			cs := s.ByCategory[c]
+			corr := "–"
+			if cs.judged > 0 {
+				corr = fmt.Sprintf("%.2f", cs.AnswerCorrectness)
+			}
+			fmt.Fprintf(&b, "| %s | %d | %d | %s |\n", c, cs.Cases, cs.Passed, corr)
+		}
+	}
+	b.WriteString("\n| Case | Pass | Rank | Facts | Cited | Note |\n|---|---|---|---|---|---|\n")
 	for _, r := range results {
 		note := ""
 		switch {
@@ -248,7 +340,14 @@ func Markdown(results []CaseResult, s Summary) string {
 		if r.Rank > 0 {
 			rank = fmt.Sprint(r.Rank)
 		}
-		fmt.Fprintf(&b, "| %s | %s | %s | %s | %s |\n", r.ID, pass, rank, strings.Join(r.CitedDocs, ", "), note)
+		facts := "–"
+		if r.Judged {
+			facts = fmt.Sprintf("%.2f", r.FactRecall)
+		}
+		if r.JudgeError != "" && note == "" {
+			note = "judge error"
+		}
+		fmt.Fprintf(&b, "| %s | %s | %s | %s | %s | %s |\n", r.ID, pass, rank, facts, strings.Join(r.CitedDocs, ", "), note)
 	}
 	return b.String()
 }

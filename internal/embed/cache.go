@@ -32,6 +32,14 @@ func (c *Cached) Model() string { return c.Inner.Model() }
 // Dim implements Embedder.
 func (c *Cached) Dim() int { return c.Inner.Dim() }
 
+// QueryPrefix passes the inner embedder's query prefix through.
+func (c *Cached) QueryPrefix() string {
+	if q, ok := c.Inner.(QueryPrefixer); ok {
+		return q.QueryPrefix()
+	}
+	return ""
+}
+
 // Embed implements Embedder: cached vectors are read from disk, the rest are embedded in one batch call.
 func (c *Cached) Embed(ctx context.Context, texts []string) ([][]float32, error) {
 	out := make([][]float32, len(texts))

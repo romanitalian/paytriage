@@ -28,6 +28,29 @@ type Ollama struct {
 	Dims      int
 	BatchSize int
 	HTTP      *http.Client
+	// Query is prepended to search queries (not documents) for models trained that way.
+	Query string
+}
+
+// QueryPrefixes lists the query instruction each supported model expects.
+var QueryPrefixes = map[string]string{
+	"bge-m3":            "",
+	"mxbai-embed-large": "Represent this sentence for searching relevant passages: ",
+}
+
+// NewOllamaModel returns a local embedder for a named model with its query prefix.
+func NewOllamaModel(name string) *Ollama {
+	o := NewOllama()
+	o.Name, o.Query = name, QueryPrefixes[name]
+	return o
+}
+
+// QueryPrefix implements QueryPrefixer.
+func (o *Ollama) QueryPrefix() string { return o.Query }
+
+// QueryPrefixer is implemented by embedders whose model wants an instruction before search queries.
+type QueryPrefixer interface {
+	QueryPrefix() string
 }
 
 // NewOllama returns the default local embedder: bge-m3, 1024 dimensions.

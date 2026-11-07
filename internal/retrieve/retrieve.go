@@ -85,6 +85,9 @@ func (r *Retriever) mode() Mode {
 }
 
 func (r *Retriever) vector(ctx context.Context, query string, k int) ([]store.Hit, error) {
+	if q, ok := r.Embedder.(embed.QueryPrefixer); ok {
+		query = q.QueryPrefix() + query
+	}
 	vecs, err := r.Embedder.Embed(ctx, []string{query})
 	if err != nil {
 		return nil, err

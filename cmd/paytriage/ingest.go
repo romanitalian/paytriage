@@ -15,15 +15,17 @@ import (
 
 // commonFlags are shared by ingest and ask so both agree on chunker and embedder.
 type commonFlags struct {
-	chunk     int
-	cache     string
-	retrieval string
+	chunk      int
+	cache      string
+	retrieval  string
+	embedModel string
 }
 
 func (c *commonFlags) register(fs *flag.FlagSet) {
 	fs.IntVar(&c.chunk, "chunk", ingest.DefaultChunkConfig.MaxTokens, "chunk size in tokens")
 	fs.StringVar(&c.cache, "cache", ".cache/embeddings", "embedding cache directory")
 	fs.StringVar(&c.retrieval, "retrieval", string(retrieve.ModeHybrid), "vector | fulltext | hybrid")
+	fs.StringVar(&c.embedModel, "embed-model", "bge-m3", "Ollama embedding model (bge-m3 | mxbai-embed-large)")
 }
 
 // retriever builds the configured retriever (ask and eval).
@@ -42,7 +44,7 @@ func (c *commonFlags) chunkConfig() ingest.ChunkConfig {
 }
 
 func (c *commonFlags) embedder(offline bool) *embed.Cached {
-	return &embed.Cached{Inner: embed.NewOllama(), Dir: c.cache, Offline: offline}
+	return &embed.Cached{Inner: embed.NewOllamaModel(c.embedModel), Dir: c.cache, Offline: offline}
 }
 
 func runIngest(ctx context.Context, args []string) error {

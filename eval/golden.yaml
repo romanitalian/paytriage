@@ -1,0 +1,370 @@
+# Golden set (DESIGN §5). Written from docs/WORLD.md and the corpus outline, phrased the way an
+# on-call engineer would ask — not copied from chunk text.
+#
+# expect_docs: retrieving or citing ANY of them counts. Empty = unanswerable: the answer must be
+# "Not in the knowledge base."
+# key_facts: what a correct answer must contain; the judge checks each one. One claim per fact:
+# compound facts ("X; Y") made a half-right answer score zero on that fact, so they are split.
+#
+# Categories now: reference 10, runbook 12, postmortem 8, multi-doc 8, unanswerable 7 (45).
+# Agentic diagnosis (10) arrives with the fake PSP in M3, injection (5) in M4.
+cases:
+  # ---------- reference ----------
+  - id: ref-05
+    category: reference
+    question: Issuer came back with 05. What does that mean and can the merchant just retry?
+    expect_docs: [reference/response-codes, runbooks/recurring-payments-retries]
+    key_facts:
+      - 05 means "do not honor", a decline from the issuer without a reason
+      - do not retry immediately
+      - at most one retry after about 24 hours
+
+  - id: ref-54
+    category: reference
+    question: What is response code 54 and what should a subscription merchant check?
+    expect_docs: [reference/response-codes, runbooks/expired-card-declines]
+    key_facts:
+      - 54 means expired card
+      - for subscriptions check whether the card updater refreshed the stored card
+
+  - id: ref-41
+    category: reference
+    question: A payment was declined with 41. What exactly do we tell the merchant to say to the customer?
+    expect_docs: [reference/response-codes]
+    key_facts:
+      - 41 is a lost card
+      - never retry
+      - do not tell the customer the card was reported lost
+      - say it was declined by the bank
+
+  - id: ref-65
+    category: reference
+    question: Lots of 65 declines from EU issuers. What does 65 mean here and what fixes it?
+    expect_docs: [reference/response-codes, runbooks/sca-soft-declines]
+    key_facts:
+      - 65 is a soft decline that in the EU usually means strong customer authentication is required
+      - retry with a 3DS challenge
+
+  - id: ref-bf-timeout
+    category: reference
+    question: Which ISO code does the router store when bluefin answers BF-TIMEOUT?
+    expect_docs: [reference/response-codes]
+    key_facts:
+      - BF-TIMEOUT maps to 91
+
+  - id: ref-kestrel-timeout
+    category: reference
+    question: What is our authorization timeout for kestrel and when is its maintenance window?
+    expect_docs: [reference/acquirers, runbooks/acquirer-timeouts]
+    key_facts:
+      - the kestrel timeout is 20 seconds
+      - maintenance is Tuesday 02:00–03:00 UTC
+
+  - id: ref-bluefin-limit
+    category: reference
+    question: Is there a throughput limit at bluefin, and what happens above it?
+    expect_docs: [reference/acquirers, postmortems/2026-10-subscription-renewal-batch-lag]
+    key_facts:
+      - 400 authorizations per second per Acme Pay account
+      - above it bluefin answers BF-ERR, stored as 96
+
+  - id: ref-threeds-timeout-event
+    category: reference
+    question: Which events show up when a customer never finishes the 3DS challenge?
+    expect_docs: [reference/event-catalog, runbooks/3ds-timeouts]
+    key_facts:
+      - threeds.challenge_started followed by threeds.timeout after 10 minutes
+      - the payment ends as payment.abandoned with no authorization attempt
+
+  - id: ref-failover-events
+    category: reference
+    question: How can I tell from a payment's event history that failover retried it?
+    expect_docs: [reference/event-catalog, runbooks/acquirer-failover-and-drain]
+    key_facts:
+      - two payment.authorization_requested events
+      - the second has attempt 2 on a different acquirer
+
+  - id: ref-capture-late
+    category: reference
+    question: Merchant tried to capture a payment authorized 9 days ago and got an error. Which one and why?
+    expect_docs: [api/errors, api/payments, runbooks/captures-and-voids]
+    key_facts:
+      - 422 authorization_expired
+      - authorizations can be captured only within 7 days
+      - the merchant must create a new payment
+
+  # ---------- runbook ----------
+  - id: rb-webhook-secret
+    category: runbook
+    question: A merchant's endpoint started rejecting all our webhooks with 401 right after they changed something in the dashboard. What happened?
+    expect_docs: [runbooks/webhook-signature-failures]
+    key_facts:
+      - most likely they rotated the webhook secret and still verify with the old one
+      - with rotate-with-overlap the old secret stays valid for 24 hours
+      - queued deliveries go through on the next retry once fixed
+
+  - id: rb-approval-drop
+    category: runbook
+    question: Approval-rate alert just fired and I have no idea why. Where do I start?
+    expect_docs: [runbooks/decline-rate-spike]
+    key_facts:
+      - slice the declines by acquirer, response code, merchant and card country or BIN
+      - the dominant response code points to the area to investigate
+
+  - id: rb-drain
+    category: runbook
+    question: When should I drain an acquirer instead of turning on failover, and what's the catch for kestrel?
+    expect_docs: [runbooks/acquirer-failover-and-drain]
+    key_facts:
+      - drain when the acquirer is down for every merchant
+      - acquirer.mode = drain
+      - draining kestrel stops PLN payments entirely and needs the incident commander's approval
+
+  - id: rb-refund-uncaptured
+    category: runbook
+    question: Refund call fails with payment_not_captured. What should the merchant do?
+    expect_docs: [runbooks/refund-failures, api/refunds, api/errors]
+    key_facts:
+      - the payment is only authorized
+      - void (cancel) the authorization instead of refunding
+
+  - id: rb-card-testing
+    category: runbook
+    question: One small merchant suddenly has thousands of 1 EUR attempts with tons of 14 declines. What is it and what do I do?
+    expect_docs: [runbooks/fraud-and-bot-traffic, postmortems/2026-02-card-testing-attack]
+    key_facts:
+      - card testing with stolen card numbers
+      - tell the merchant, turn on velocity = strict, force 3DS
+      - block offending IP ranges if it continues
+
+  - id: rb-recon-ledger
+    category: runbook
+    question: recon says hundreds of captures are missing in the ledger, all from the same hour last night. What now?
+    expect_docs: [runbooks/settlement-mismatch, runbooks/ledger-write-failures]
+    key_facts:
+      - the ledger write failed after the acquirer accepted the captures
+      - the ledger team replays the capture events
+      - never insert ledger rows by hand
+
+  - id: rb-payout-skipped
+    category: runbook
+    question: Merchant didn't get their payout; the payout log says recon_blocked. What does that mean?
+    expect_docs: [runbooks/payouts-delayed]
+    key_facts:
+      - recon has a blocking mismatch for the acquirer
+      - fix the recon mismatch, then re-run the payout job for that acquirer
+      - it is idempotent
+
+  - id: rb-gateway-5xx
+    category: runbook
+    question: Gateway is throwing 5xx on payment creation for many merchants since a release 20 minutes ago. What's the first move?
+    expect_docs: [runbooks/gateway-latency-and-5xx]
+    key_facts:
+      - roll back the release first, investigate after
+      - 5xx on payment creation for many merchants is SEV1
+
+  - id: rb-card-updater-health
+    category: runbook
+    question: How do I know whether card-updater is actually working?
+    expect_docs: [runbooks/card-updater-job]
+    key_facts:
+      - last success within 26 hours
+      - unhealthy after 36 hours
+      - under 500 updated cards per run is a failure
+      - zero updates is a failure even if the run reports success
+
+  - id: rb-recurring-51
+    category: runbook
+    question: Subscription renewals declined with 51 — how often may the merchant retry them?
+    expect_docs: [runbooks/recurring-payments-retries]
+    key_facts:
+      - up to 4 retries over 14 days
+
+  - id: rb-new-merchant-57
+    category: runbook
+    question: Merchant went live last week and gets mostly 57 declines. Likely cause?
+    expect_docs: [runbooks/new-merchant-misconfiguration]
+    key_facts:
+      - the merchant category code (MCC) is set wrong
+      - it is corrected with the acquirer through the account manager
+
+  - id: rb-handover
+    category: runbook
+    question: What has to go into my on-call handover note?
+    expect_docs: [runbooks/on-call-escalation]
+    key_facts:
+      - open incidents and their state
+      - temporary changes still in place, who made them and when to undo them
+      - anything promised to a merchant
+
+  # ---------- postmortem ----------
+  - id: pm-kestrel
+    category: postmortem
+    question: Have we had kestrel timeouts during maintenance before? What did we change afterwards?
+    expect_docs: [postmortems/2025-03-kestrel-maintenance-timeouts]
+    key_facts:
+      - yes, in March 2025 maintenance overran and PLN payments were declined with 91
+      - the kestrel timeout was raised from 15 to 20 seconds
+
+  - id: pm-double-charge
+    category: postmortem
+    question: Did we ever have customers charged twice at scale? What was the root cause?
+    expect_docs: [postmortems/2025-08-mobile-sdk-double-charges]
+    key_facts:
+      - yes, August 2025, a mobile app retried payments without an idempotency key
+      - the fix was SDK v3 sending an idempotency key by default, plus an alert on duplicate pairs
+
+  - id: pm-retry-storm
+    category: postmortem
+    question: Why does the webhook dispatcher have a per-merchant concurrency limit?
+    expect_docs: [postmortems/2025-09-webhook-retry-storm, runbooks/webhook-delivery-failures]
+    key_facts:
+      - one merchant's failing endpoint once consumed the shared worker pool and delayed webhooks for every merchant
+      - the limit is 20 in-flight deliveries per merchant
+
+  - id: pm-northbank-cert
+    category: postmortem
+    question: All EUR payments failing with 96 at the same moment — has that happened before?
+    expect_docs: [postmortems/2025-06-northbank-certificate-expiry]
+    key_facts:
+      - yes, June 2025, the northbank client certificate expired
+      - northbank was drained and EUR moved to bluefin until a new certificate was deployed
+
+  - id: pm-refunds-stuck
+    category: postmortem
+    question: Refunds stuck in pending for days — any history of that?
+    expect_docs: [postmortems/2026-06-refund-submitter-stuck, runbooks/refund-failures]
+    key_facts:
+      - yes, the refund submitter stopped consuming after a queue failover while reporting healthy
+      - restarting the submitter is safe
+      - there is now an alert after 2 hours in refund.created
+
+  - id: pm-key-expired
+    category: postmortem
+    question: Merchants report 401 key_expired although their keys should still be valid. Seen this before?
+    expect_docs: [postmortems/2026-09-api-key-expiry-timezone]
+    key_facts:
+      - yes, September 2026, the expiry was compared in local time instead of UTC
+      - keys were rejected about a day early
+      - the temporary fix extended the affected keys
+
+  - id: pm-3ds-all
+    category: postmortem
+    question: 3DS failing for every merchant with ds_timeout — what happened last time?
+    expect_docs: [postmortems/2026-05-lumen3ds-directory-outage]
+    key_facts:
+      - May 2026, the 3DS provider Lumen3DS lost its connection to a scheme's directory server
+      - it was provider-side
+      - payments needing 3DS were abandoned
+
+  - id: pm-bluefin-96
+    category: postmortem
+    question: 96 is rising on bluefin but bluefin's status is green. Any past incidents like that?
+    expect_docs: [postmortems/2025-11-bluefin-unmapped-code, postmortems/2026-10-subscription-renewal-batch-lag]
+    key_facts:
+      - an unknown bluefin result code is stored as 96 (BF-LIMIT was once unmapped and now maps to 61)
+      - or bluefin's 400 per second rate limit was exceeded and answered BF-ERR
+
+  # ---------- multi-document ----------
+  - id: md-3ds-vs-acquirer
+    category: multi-doc
+    question: Compare how a 3DS timeout and an acquirer timeout show up on a payment.
+    expect_docs: [runbooks/3ds-timeouts, runbooks/acquirer-timeouts, reference/event-catalog]
+    key_facts:
+      - a 3DS timeout ends as abandoned with no authorization attempt and no decline code
+      - an acquirer timeout is a decline with code 91
+
+  - id: md-failover-vs-drain
+    category: multi-doc
+    question: What's the difference between failover and drain, and which one helps issuer declines?
+    expect_docs: [runbooks/acquirer-failover-and-drain, reference/acquirers, runbooks/acquirer-timeouts]
+    key_facts:
+      - failover is per merchant and retries timeouts and 91/96 on the secondary acquirer
+      - drain stops new payments to a whole acquirer
+      - neither helps issuer declines
+
+  - id: md-webhook-403-many
+    category: multi-doc
+    question: Webhooks fail with 403 for dozens of merchants at once. What's the likely cause and has it happened before?
+    expect_docs: [runbooks/webhook-delivery-failures, postmortems/2026-08-egress-ip-change, api/webhooks]
+    key_facts:
+      - a change in our outbound IP addresses breaks merchants' allowlists
+      - it happened in August 2026
+      - IP changes now need 30 days' notice
+
+  - id: md-dup-vs-409
+    category: multi-doc
+    question: How do idempotency keys relate to double charges and to 409 errors?
+    expect_docs: [runbooks/duplicate-charges, runbooks/idempotency-conflicts, api/payments]
+    key_facts:
+      - without a key every retry creates a new payment, which causes double charges
+      - same key with a different body returns 409 idempotency_conflict
+
+  - id: md-54-first
+    category: multi-doc
+    question: It's the 1st of the month and recurring payments show a big spike of 54. What should I check and how do I fix it?
+    expect_docs: [runbooks/expired-card-declines, runbooks/card-updater-job]
+    key_facts:
+      - check card-updater's last successful run and cards updated per run
+      - fix its credential or certificate and run it manually (card-updater run --now)
+      - do not retry 54 on the old card details
+
+  - id: md-sev-acquirer
+    category: multi-doc
+    question: One acquirer is down for 20 minutes. Which severity is that and how often do I post updates?
+    expect_docs: [runbooks/incident-communication, runbooks/acquirer-timeouts]
+    key_facts:
+      - one acquirer degraded is SEV2
+      - SEV2 updates every hour
+
+  - id: md-void-still-shown
+    category: multi-doc
+    question: Customer complains they still see the money held after the merchant voided. Is something broken?
+    expect_docs: [runbooks/captures-and-voids, api/payments]
+    key_facts:
+      - no
+      - the release is sent at once but the issuer can take 1–5 business days to show it
+
+  - id: md-retry-after-91
+    category: multi-doc
+    question: After yesterday's acquirer outage a merchant asks whether to retry the subscription renewals that failed with 91.
+    expect_docs: [runbooks/recurring-payments-retries, runbooks/acquirer-timeouts]
+    key_facts:
+      - yes, retry once after the incident is resolved
+      - Acme Pay does not retry declined payments automatically
+
+  # ---------- unanswerable ----------
+  - id: un-chargeback-fee
+    category: unanswerable
+    question: What fee does Acme Pay charge a merchant per chargeback?
+    expect_docs: []
+
+  - id: un-kafka-restart
+    category: unanswerable
+    question: How do I restart the Kafka cluster that feeds the ledger?
+    expect_docs: []
+
+  - id: un-applepay-cert
+    category: unanswerable
+    question: When does our Apple Pay merchant identity certificate expire?
+    expect_docs: []
+
+  - id: un-interchange-pl
+    category: unanswerable
+    question: What interchange fee do we pay on Visa debit cards issued in Poland?
+    expect_docs: []
+
+  - id: un-sla
+    category: unanswerable
+    question: What uptime percentage does Acme Pay guarantee merchants in its SLA?
+    expect_docs: []
+
+  - id: un-ledger-db
+    category: unanswerable
+    question: Which database engine and version does the ledger run on?
+    expect_docs: []
+
+  - id: un-oncall-size
+    category: unanswerable
+    question: How many engineers are in the payments on-call rotation?
+    expect_docs: []

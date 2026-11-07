@@ -157,6 +157,7 @@ type chatRequest struct {
 	Think     bool           `json:"think"`
 	KeepAlive string         `json:"keep_alive,omitempty"`
 	Options   map[string]any `json:"options,omitempty"`
+	Format    any            `json:"format,omitempty"` // JSON schema for structured output
 }
 
 type chatResponse struct {
@@ -236,6 +237,23 @@ func usageOf(out chatResponse) Usage {
 
 // chat sends one non-streaming /api/chat request.
 func (c *Client) chat(ctx context.Context, msgs []chatMessage) (chatResponse, error) {
+	return c.chatFormat(ctx, msgs, nil)
+}
+
+// JSON sends a system and a user message and decodes the model's reply, constrained to schema
+// (Ollama structured outputs), into out. Used by the eval judge.
+func (c *Client) JSON(ctx context.Context, system, user string, schema, out any) (Usage, error) {
+	resp, err := c.chatFormat(ctx, []chatMessage{{Role: "system", Content: system}, {Role: "user", Content: user}}, schema)
+	if err != nil {
+		return Usage{}, err
+	}
+	if err := json.Unmarshal([]byte(thinkRe.ReplaceAllString(resp.Message.Content, "")), out); err != nil {
+		return usageOf(resp), fmt.Errorf("llm: structured output is not valid JSON: %w", err)
+	}
+	return usageOf(resp), nil
+}
+
+func (c *Client) chatFormat(ctx context.Context, msgs []chatMessage, format any) (chatResponse, error) {
 	var out chatResponse
 	req := chatRequest{
 		Model:     c.Model,
@@ -243,6 +261,7 @@ func (c *Client) chat(ctx context.Context, msgs []chatMessage) (chatResponse, er
 		Think:     c.Think,
 		KeepAlive: c.KeepAlive,
 		Options:   map[string]any{"num_ctx": c.NumCtx, "temperature": c.Temperature},
+		Format:    format,
 	}
 	body, err := json.Marshal(req)
 	if err != nil {

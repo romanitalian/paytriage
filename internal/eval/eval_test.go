@@ -42,7 +42,7 @@ func TestRunScores(t *testing.T) {
 		"qb": {Segments: []llm.Segment{{Text: "z", Citations: []llm.Citation{{Source: 0}}}}}, // cites the wrong doc
 		"qu": {NotFound: true, Segments: []llm.Segment{{Text: llm.NotFound}}},
 	}
-	results, s, _ := Run(context.Background(), &assist.Assistant{Retriever: ret, LLM: gen}, cases, 8)
+	results, s, _ := Run(context.Background(), &assist.Assistant{Retriever: ret, LLM: gen}, cases, 8, nil)
 
 	if !results[0].Pass || results[1].Pass || !results[2].Pass {
 		t.Fatalf("pass flags: %v %v %v", results[0].Pass, results[1].Pass, results[2].Pass)
@@ -51,7 +51,7 @@ func TestRunScores(t *testing.T) {
 		t.Fatalf("summary: %+v", s)
 	}
 	md := Markdown(results, s)
-	if !strings.Contains(md, "2/3 passed") || !strings.Contains(md, "| b | ✗ | 2 | doc/z |") {
+	if !strings.Contains(md, "2/3 passed") || !strings.Contains(md, "| b | ✗ | 2 | – | doc/z |") {
 		t.Fatalf("markdown:\n%s", md)
 	}
 }
@@ -59,7 +59,7 @@ func TestRunScores(t *testing.T) {
 func TestRetrieveOnly(t *testing.T) {
 	cases := []Case{{ID: "a", Question: "qa", ExpectDocs: []string{"doc/x"}}, {ID: "m", Question: "qm", ExpectDocs: []string{"doc/q"}}}
 	ret := stubRetriever{"qa": hits("doc/z", "doc/x"), "qm": hits("doc/z")}
-	results, s, _ := Run(context.Background(), &assist.Assistant{Retriever: ret}, cases, 8)
+	results, s, _ := Run(context.Background(), &assist.Assistant{Retriever: ret}, cases, 8, nil)
 	if !results[0].Pass || results[1].Pass || s.RecallAtK != 0.5 || !s.RetrieveOnly {
 		t.Fatalf("results=%+v summary=%+v", results, s)
 	}
@@ -91,7 +91,7 @@ func (f *downLLM) Ask(context.Context, string, []llm.Source) (llm.Answer, error)
 func TestRunStopsWhenModelUnavailable(t *testing.T) {
 	cases := []Case{{ID: "a", Question: "qa", ExpectDocs: []string{"doc/x"}}, {ID: "b", Question: "qb"}}
 	gen := &downLLM{}
-	_, _, err := Run(context.Background(), &assist.Assistant{Retriever: stubRetriever{"qa": hits("doc/x")}, LLM: gen}, cases, 8)
+	_, _, err := Run(context.Background(), &assist.Assistant{Retriever: stubRetriever{"qa": hits("doc/x")}, LLM: gen}, cases, 8, nil)
 	if !errors.Is(err, llm.ErrUnavailable) || gen.calls != 1 {
 		t.Fatalf("err=%v calls=%d", err, gen.calls)
 	}
@@ -105,7 +105,7 @@ func (flakyLLM) Ask(context.Context, string, []llm.Source) (llm.Answer, error) {
 
 func TestRankKeptOnLLMError(t *testing.T) {
 	cases := []Case{{ID: "a", Question: "qa", ExpectDocs: []string{"doc/x"}}}
-	results, s, err := Run(context.Background(), &assist.Assistant{Retriever: stubRetriever{"qa": hits("doc/z", "doc/x")}, LLM: flakyLLM{}}, cases, 8)
+	results, s, err := Run(context.Background(), &assist.Assistant{Retriever: stubRetriever{"qa": hits("doc/z", "doc/x")}, LLM: flakyLLM{}}, cases, 8, nil)
 	if err != nil || results[0].Rank != 2 || results[0].Pass || s.RecallAtK != 1 {
 		t.Fatalf("err=%v results=%+v summary=%+v", err, results, s)
 	}

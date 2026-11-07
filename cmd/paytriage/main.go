@@ -38,6 +38,7 @@ eval flags:
   --set FILE        case file (default eval/m1-smoke.yaml)
   --retrieve-only   score retrieval only
   --min-pass R      fail if the pass rate is below R (0–1)
+  --judge MODEL     grading model (default gemma3:12b); --judge= disables it
   plus --k, --model, --think as for ask
 
 ingest flags:
@@ -47,6 +48,7 @@ ingest flags:
 common flags (ingest, ask, eval):
   --chunk N         chunk size in tokens (default 400)
   --retrieval MODE  vector | fulltext | hybrid (default hybrid; ask and eval)
+  --embed-model M   bge-m3 (default) | mxbai-embed-large
   --cache DIR       embedding cache (default .cache/embeddings)
 
 env:

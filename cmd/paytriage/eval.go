@@ -11,6 +11,7 @@ import (
 
 	"github.com/romanitalian/paytriage/internal/assist"
 	"github.com/romanitalian/paytriage/internal/eval"
+	"github.com/romanitalian/paytriage/internal/judge"
 	"github.com/romanitalian/paytriage/internal/store"
 )
 
@@ -25,6 +26,7 @@ func runEval(ctx context.Context, args []string) error {
 	lf.register(fs)
 	out := fs.String("out", "eval/reports", "directory for the JSON report")
 	minPass := fs.Float64("min-pass", 0, "exit non-zero if the pass rate is below this (0–1)")
+	judgeModel := fs.String("judge", "gemma3:12b", "Ollama model that grades answers; empty disables the judge")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -49,7 +51,13 @@ func runEval(ctx context.Context, args []string) error {
 		a.LLM = lf.client()
 	}
 
-	results, sum, err := eval.Run(ctx, a, cases, *k)
+	var grader eval.Grader
+	if *judgeModel != "" && !*retrieveOnly {
+		j := judge.New()
+		j.LLM.Model = *judgeModel
+		grader = judgeGrader{j: j}
+	}
+	results, sum, err := eval.Run(ctx, a, cases, *k, grader)
 	if err != nil {
 		return fmt.Errorf("eval stopped after %d of %d cases: %w (or use --retrieve-only)", len(results), len(cases), err)
 	}
@@ -59,10 +67,10 @@ func runEval(ctx context.Context, args []string) error {
 		if err := os.MkdirAll(*out, 0o750); err != nil {
 			return err
 		}
-		name := fmt.Sprintf("%s-%s-%s-%s.json", time.Now().UTC().Format("20060102-150405"),
-			filepath.Base(*set), cfg.ID(), common.retrieval)
+		name := fmt.Sprintf("%s-%s-%s-%s-%s.json", time.Now().UTC().Format("20060102-150405"),
+			filepath.Base(*set), cfg.ID(), common.retrieval, common.embedModel)
 		report := map[string]any{
-			"set": *set, "chunker": cfg.ID(), "retrieval": common.retrieval, "model": lf.model, "think": lf.think, "k": *k,
+			"set": *set, "chunker": cfg.ID(), "retrieval": common.retrieval, "embed_model": common.embedModel, "judge": *judgeModel, "model": lf.model, "think": lf.think, "k": *k,
 			"summary": sum, "results": results,
 		}
 		raw, err := json.MarshalIndent(report, "", "  ")
