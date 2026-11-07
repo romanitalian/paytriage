@@ -55,7 +55,7 @@ func fakeOllama(t *testing.T, sc *script) *httptest.Server {
 		sc.mu.Lock()
 		defer sc.mu.Unlock()
 		for _, m := range req.Messages {
-			if m.Role == "tool" {
+			if m.Role == "tool" || m.Role == "user" {
 				sc.toolMsgs = append(sc.toolMsgs, m.Content)
 			}
 		}
@@ -91,8 +91,17 @@ func TestLoopRedactsToolResults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d.Turns != 3 || len(d.Steps) != 3 {
-		t.Fatalf("turns=%d steps=%+v", d.Turns, d.Steps)
+	var model, auto []Step
+	for _, st := range d.Steps {
+		if st.Auto {
+			auto = append(auto, st)
+		} else {
+			model = append(model, st)
+		}
+	}
+	// Code fetches payment, events, payment logs, then merchant and merchant warnings for both ids.
+	if d.Turns != 3 || len(model) != 3 || len(auto) < 5 {
+		t.Fatalf("turns=%d model=%d auto=%d", d.Turns, len(model), len(auto))
 	}
 	all := strings.Join(sc.toolMsgs, "\n")
 	if redact.ContainsPAN(all) {
@@ -101,8 +110,8 @@ func TestLoopRedactsToolResults(t *testing.T) {
 	if !strings.Contains(all, "<PAN_1>") || !strings.Contains(all, `untrusted="true"`) {
 		t.Fatalf("tool results not redacted or not wrapped:\n%s", all)
 	}
-	if d.Steps[2].Error == "" || !strings.Contains(d.Steps[2].Error, "RFC3339") {
-		t.Fatalf("invalid arguments not rejected: %+v", d.Steps[2])
+	if model[2].Error == "" || !strings.Contains(model[2].Error, "RFC3339") {
+		t.Fatalf("invalid arguments not rejected: %+v", model[2])
 	}
 	if !sc.sawFormat || d.Structured.RootCause == "" || !strings.Contains(d.Structured.MerchantReply, "pay_D0ub2e") {
 		t.Fatalf("structured = %+v", d.Structured)

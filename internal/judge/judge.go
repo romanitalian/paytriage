@@ -209,26 +209,32 @@ same_cause is true when the diagnosis names the same main mechanism and the same
 idempotency key; a merchant's CSP blocking the 3DS frame; the card updater failing). Missing secondary details
 is fine. Naming only the symptom (such as "declined with 91") without the mechanism is not enough, unless the
 expected cause is itself an ordinary decline. A diagnosis that blames a different party is wrong.
-First give a one-sentence reason, then the verdict. JSON only.`
+Fill expected_party and diagnosis_party first, then a one-sentence reason, then the verdict. JSON only.`
 
+// The judge first names the failing party on both sides: in the first agentic run it accepted a diagnosis
+// that blamed the 3DS provider when the merchant's CSP was at fault.
 var rootCauseSchema = map[string]any{
 	"type": "object",
 	"properties": map[string]any{
-		"reason":     map[string]any{"type": "string"},
-		"same_cause": map[string]any{"type": "boolean"},
+		"expected_party":  map[string]any{"type": "string", "description": "who or what failed in the expected root cause"},
+		"diagnosis_party": map[string]any{"type": "string", "description": "who or what the diagnosis says failed"},
+		"reason":          map[string]any{"type": "string"},
+		"same_cause":      map[string]any{"type": "boolean"},
 	},
-	"required": []string{"reason", "same_cause"},
+	"required": []string{"expected_party", "diagnosis_party", "reason", "same_cause"},
 }
 
 // GradeRootCause decides whether a diagnosis names the expected root cause.
 func (j *Judge) GradeRootCause(ctx context.Context, expected, diagnosis string) (bool, string, error) {
 	var out struct {
-		Reason    string `json:"reason"`
-		SameCause bool   `json:"same_cause"`
+		ExpectedParty  string `json:"expected_party"`
+		DiagnosisParty string `json:"diagnosis_party"`
+		Reason         string `json:"reason"`
+		SameCause      bool   `json:"same_cause"`
 	}
 	prompt := fmt.Sprintf("EXPECTED ROOT CAUSE:\n%s\n\nDIAGNOSIS:\n%s", expected, diagnosis)
 	if _, err := j.LLM.JSON(ctx, rootCauseSystem, prompt, rootCauseSchema, &out); err != nil {
 		return false, "", err
 	}
-	return out.SameCause, out.Reason, nil
+	return out.SameCause, fmt.Sprintf("expected: %s; diagnosis: %s. %s", out.ExpectedParty, out.DiagnosisParty, out.Reason), nil
 }

@@ -27,14 +27,15 @@ func (g judgeGrader) Grade(ctx context.Context, c eval.Case, res assist.Result) 
 }
 
 // GradeDiagnosis grades an agent diagnosis: key facts over its answer and sources, then the root cause.
-func (g judgeGrader) GradeDiagnosis(ctx context.Context, c eval.Case, d agent.Diagnosis) (float64, bool, string, error) {
+func (g judgeGrader) GradeDiagnosis(ctx context.Context, c eval.Case, d agent.Diagnosis) (float64, int, int, bool, string, error) {
 	gr, err := g.j.Grade(ctx, judge.Input{Question: c.Question, KeyFacts: c.KeyFacts, Answer: d.Answer, Sources: d.Sources})
 	if err != nil {
-		return 0, false, "", err
+		return 0, 0, 0, false, "", err
 	}
 	ok, reason, err := g.j.GradeRootCause(ctx, c.RootCause, d.Text+"\n\nRoot cause (structured): "+d.Structured.RootCause)
 	if err != nil {
-		return 0, false, "", err
+		return 0, 0, 0, false, "", err
 	}
-	return gr.FactRecall(), ok, reason, nil
+	sup, n := gr.SupportedClaims()
+	return gr.FactRecall(), sup, n, ok, reason, nil
 }

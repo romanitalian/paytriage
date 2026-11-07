@@ -97,6 +97,8 @@ type Summary struct {
 	DontKnowRate   float64 `json:"dont_know_rate"`   // unanswerable cases answered "not in the KB"; LLM runs only
 	FalseDontKnow  int     `json:"false_dont_know"`  // answerable cases answered "not in the KB"
 	SupportRate    float64 `json:"citation_support_rate"`
+	Unanswerable   int     `json:"unanswerable"`
+	ClaimsJudged   int     `json:"claims_judged"`
 	// Judge metrics over answerable, judged cases.
 	Judged            int                      `json:"judged"`
 	AnswerCorrectness float64                  `json:"answer_correctness"` // mean share of key facts present
@@ -133,7 +135,7 @@ type Diagnoser interface {
 
 // AgentGrader grades agent diagnoses: key facts and root cause.
 type AgentGrader interface {
-	GradeDiagnosis(ctx context.Context, c Case, d agent.Diagnosis) (factRecall float64, rootCauseOK bool, reason string, err error)
+	GradeDiagnosis(ctx context.Context, c Case, d agent.Diagnosis) (factRecall float64, supported, judged int, rootCauseOK bool, reason string, err error)
 }
 
 // Run executes every case (retrieve-only when a has no LLM). It stops early and returns
@@ -185,7 +187,12 @@ func runAgent(ctx context.Context, diag Diagnoser, c Case, g Grader) (CaseResult
 			break
 		}
 	}
-	r.Answer, r.ToolCalls, r.LatencyMS = d.Text, len(d.Steps), d.Latency.Milliseconds()
+	r.Answer, r.LatencyMS = d.Text, d.Latency.Milliseconds()
+	for _, st := range d.Steps {
+		if !st.Auto {
+			r.ToolCalls++ // calls the model chose; the evidence bundle is fetched by code
+		}
+	}
 	r.Supported, r.Citations = d.Answer.CitationSupport()
 	for _, i := range d.Answer.CitedSources() {
 		doc := d.Sources[i].DocumentID
@@ -201,7 +208,7 @@ func runAgent(ctx context.Context, diag Diagnoser, c Case, g Grader) (CaseResult
 		r.Pass = r.ToolCalls > 0
 		return r, nil
 	}
-	fr, rc, reason, gerr := ag.GradeDiagnosis(ctx, c, d)
+	fr, sup, n, rc, reason, gerr := ag.GradeDiagnosis(ctx, c, d)
 	if errors.Is(gerr, llm.ErrUnavailable) {
 		return r, gerr
 	}
@@ -210,6 +217,7 @@ func runAgent(ctx context.Context, diag Diagnoser, c Case, g Grader) (CaseResult
 		return r, nil
 	}
 	r.Judged, r.FactRecall, r.RootCauseOK, r.RootReason = true, fr, &rc, reason
+	r.ClaimsSupported, r.ClaimsJudged = sup, n
 	r.Pass = rc
 	return r, nil
 }
@@ -331,6 +339,7 @@ func Summarize(results []CaseResult, k int, retrieveOnly bool) Summary {
 			s.CitedRightRate = float64(citedRight) / float64(answerable)
 		}
 	}
+	s.Unanswerable, s.ClaimsJudged = unanswerable, claimsAll
 	if unanswerable > 0 && !retrieveOnly {
 		s.DontKnowRate = float64(dontKnow) / float64(unanswerable)
 	}
@@ -379,14 +388,20 @@ func Markdown(results []CaseResult, s Summary) string {
 	fmt.Fprintf(&b, "| Metric | Value |\n|---|---|\n")
 	fmt.Fprintf(&b, "| recall@%d | %.2f |\n| MRR | %.2f |\n", s.K, s.RecallAtK, s.MRR)
 	if !s.RetrieveOnly {
-		fmt.Fprintf(&b, "| cites an expected doc | %.2f |\n| correct \"not in the KB\" | %.2f |\n", s.CitedRightRate, s.DontKnowRate)
+		fmt.Fprintf(&b, "| cites an expected doc | %.2f |\n", s.CitedRightRate)
+		if s.Unanswerable > 0 {
+			fmt.Fprintf(&b, "| correct \"not in the KB\" | %.2f |\n", s.DontKnowRate)
+		}
 		fmt.Fprintf(&b, "| false \"not in the KB\" | %d |\n", s.FalseDontKnow)
 		fmt.Fprintf(&b, "| citation support (lexical) | %.2f |\n| invalid [n] markers | %d |\n| citation repairs | %d |\n", s.SupportRate, s.InvalidMarkers, s.Repaired)
 		if s.AgentCases > 0 {
 			fmt.Fprintf(&b, "| root cause accuracy (agent, judge) | %.2f |\n| avg tool calls per diagnosis | %.1f |\n", s.RootCauseAccuracy, s.AvgToolCalls)
 		}
 		if s.Judged > 0 {
-			fmt.Fprintf(&b, "| answer correctness (judge) | %.2f |\n| citation precision (judge) | %.2f |\n", s.AnswerCorrectness, s.CitationPrecision)
+			fmt.Fprintf(&b, "| answer correctness (judge) | %.2f |\n", s.AnswerCorrectness)
+			if s.ClaimsJudged > 0 {
+				fmt.Fprintf(&b, "| citation precision (judge) | %.2f |\n", s.CitationPrecision)
+			}
 		}
 		fmt.Fprintf(&b, "| latency p50 / p95 | %.1f s / %.1f s |\n| tokens | %d |\n", float64(s.P50LatencyMS)/1000, float64(s.P95LatencyMS)/1000, s.Tokens)
 	}
