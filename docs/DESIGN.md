@@ -31,6 +31,7 @@ Goals
 5. Production concerns visible: latency, tokens, throughput, traces.
 6. **Zero running cost**: everything — embeddings and generation — runs locally on a laptop through Ollama.
    No API keys, no per-token bill, and no data leaves the machine.
+7. **A specialist's workspace, not just a core**: HTTP API and a web UI with ready workflows for merchant support (§4.9).
 
 Non-goals
 
@@ -111,6 +112,9 @@ Everything runs locally with `docker compose` (PostgreSQL + pgvector, optional O
 | `internal/fakepsp` | Synthetic PSP: payment generator, event history, logs, incident scenarios |
 | `internal/eval` | Golden set loader, metrics, LLM judge, report (Markdown + JSON) |
 | `internal/obs` | OpenTelemetry traces, Prometheus metrics, structured logs (`slog`) |
+| `internal/server` | HTTP API from `openapi/paytriage.yaml`, SSE streaming, feedback and answer log |
+| `internal/workflow` | Support workflows: diagnosis → reply draft, incident update draft, gap grouping |
+| `web/` | Web UI templates and vendored htmx, embedded in the binary |
 
 ### 4.2 Data model
 
@@ -184,12 +188,12 @@ with a partial HNSW index per model, so two embedders can coexist. The column is
 Decision (2026-11-07): the project runs only on local models, so it costs nothing to run and nothing leaves
 the machine. The first M1 draft used a hosted API; it was replaced before anything was published.
 
-- **Runtime**: Ollama's `/api/chat`, non-streaming for the CLI, streaming for the HTTP API (M4).
+- **Runtime**: Ollama's `/api/chat`, non-streaming for the CLI, streaming for the HTTP API (M4 support workspace).
   `keep_alive` keeps the model loaded between questions; `num_ctx` is set explicitly (16k) because the
   default context is too small for eight sources.
 - **Model**: `qwen3:14b` by default (tool calling, optional thinking, fits easily in 48 GB).
   Configurable with `--model`, so the eval can compare sizes (`qwen3:8b`, `qwen3:14b`, a ~30B model).
-- **Thinking** is off by default (`think: false`) for latency; `--think` turns it on, and M4 measures
+- **Thinking** is off by default (`think: false`) for latency; `--think` turns it on (M2 measured +0.14 answer correctness for ~2× latency), and M5 measures
   quality vs latency with and without it.
 - **Citations**: local models have no citation feature, so the prompt numbers the sources
   (`<source id="3" …>`) and requires `[n]` after each factual sentence. The parser drops markers that point
@@ -243,6 +247,52 @@ All tools are read-only and served by `fakepsp`.
 - Prometheus metrics: request latency (p50/p95), tokens by type, tokens per second, model load time,
   tool calls per question, invalid citation markers, "don't know" rate.
 - Every answer carries a trace id; `paytriage ask --explain` prints retrieved chunks and scores.
+
+### 4.9 Support workspace (API + web UI)
+
+Decision (2026-11-07): the core alone is a set of known building blocks; the product is a workspace that
+fits how a **merchant-support specialist (L1/L2)** works. On-call engineers are the second persona.
+
+**Their day**: a merchant writes "payment pay_7Hq2 failed, customer says they were charged twice — what
+happened?". Today the specialist opens the admin console, reads events, searches the wiki, asks an engineer,
+then writes a careful reply. The workspace does the reading and drafting; the specialist checks and sends.
+
+```
+ ticket text ──► paytriage serve ──► router ──► agent (M3 tools) ──► diagnosis ──► reply draft ──► specialist edits, copies
+                       │                └─────► RAG answer (cited) ─────────────┘                        │
+                       └──────────────── answers + feedback (redacted) ◄─────────────────────────────────┘
+                                              │
+                                  knowledge gaps · quality page · golden-set candidates
+```
+
+API first: `openapi/paytriage.yaml` is the contract; the web UI uses only that API, so other tools
+(a ticketing system, a chat bot) can use it too.
+
+| Endpoint | Purpose |
+|---|---|
+| `POST /v1/ask` | Question → cited answer; `text/event-stream` for streaming |
+| `POST /v1/diagnose` | Ticket text or `payment_id` → timeline, cause, evidence, recommended actions, citations |
+| `POST /v1/replies/draft` | Diagnosis → reply for the merchant: plain language, no internal service names, card masked |
+| `POST /v1/incidents/updates/draft` | Facts + severity → status update in the SEV template; handover note |
+| `POST /v1/feedback` | Helpful / not helpful + reason for an answer id |
+| `GET /v1/gaps` | "Not in the KB" and thumbs-down answers grouped by topic: runbooks to write |
+| `GET /v1/quality` | Answers, helpful rate, don't-know rate, p95 latency, by day |
+
+Web UI (`web/`, served by the same binary; Go templates + htmx, vendored, no Node build):
+
+| Screen | What the specialist does there |
+|---|---|
+| Ticket workspace | Paste a ticket → payment ids detected → diagnosis timeline + cited cause on the left, reply draft on the right, sources on demand |
+| Incident | Ask the question of the moment, see similar postmortems, get the next status update and the handover note drafted |
+| Knowledge gaps | See what the assistant could not answer, grouped; export the list for the docs owner |
+| Quality | Helpful rate, don't-know rate, latency; export a bad answer as a golden-set case |
+
+Rules:
+- **Read-only**: no "send", no refunds, no config changes. The specialist copies the reply into their own tool.
+- **Merchant-safe replies**: the draft never mentions internal services (`router`, `ledger` …), acquirer names
+  unless the merchant already knows them, or anything not in the cited sources; card numbers stay masked.
+- **Stored redacted**: `answers` and `feedback` keep only redacted text (migration 0003).
+- **Local only**: the server binds to localhost by default; no accounts in v1 (single-user, like the CLI).
 
 ## 5. Evaluation
 
@@ -300,6 +350,8 @@ paytriage/
   eval/                   golden.yaml, reports/
   migrations/             SQL migrations
   deploy/                 docker-compose.yml, grafana dashboards
+  openapi/                paytriage.yaml (HTTP contract)
+  web/                    templates, htmx (embedded)
   docs/                   DESIGN.md, PLAN.md, WORLD.md (world bible, not ingested), decisions/
   scripts/, .githooks/    clean-room guard and the hooks that run it
 ```

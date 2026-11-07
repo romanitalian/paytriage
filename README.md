@@ -1,6 +1,6 @@
 # paytriage
 
-**An on-call assistant for payment incidents, in Go.**
+**An assistant for payment support and on-call engineers, in Go.**
 Ask it why a payment failed or what a decline code means. It answers from runbooks and
 postmortems with citations, and checks the payment itself through read-only tools.
 
@@ -19,6 +19,8 @@ shortens that part of MTTR: one question, a grounded answer, sources attached.
 - **Payment-grade data handling**: card numbers and PII are redacted before anything reaches the LLM.
 - **Measured quality**: an eval suite (retrieval recall, citation precision, root-cause accuracy) in CI.
 - **Production concerns**: traces, latency, tokens per second.
+- **A support workspace, not just a core**: HTTP API and a web UI with ready workflows for merchant support —
+  payment breakdown with a merchant-safe reply draft, incident triage, knowledge gaps, feedback and quality.
 - **Runs on a laptop for $0**: local models through Ollama, no API keys, no data leaves the machine.
 
 ## Stack
@@ -53,4 +55,4 @@ make test-db               # unit + database tests
 
 ## Results
 
-_Filled in after milestone M2 (retrieval) and M4 (latency, model sizes)._
+_Filled in after milestone M2 (retrieval and answer quality) and M5 (latency, model sizes)._

@@ -7,7 +7,7 @@
 # compound facts ("X; Y") made a half-right answer score zero on that fact, so they are split.
 #
 # Categories now: reference 10, runbook 12, postmortem 8, multi-doc 8, unanswerable 7 (45).
-# Agentic diagnosis (10) arrives with the fake PSP in M3, injection (5) in M4.
+# Agentic diagnosis (10) arrives with the fake PSP in M3, injection (5) in M5.
 cases:
   # ---------- reference ----------
   - id: ref-05

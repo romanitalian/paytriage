@@ -1,11 +1,11 @@
 # paytriage — Plan
 
-Pace: ~8–10 hours a week (evenings + one weekend block). Total: ~6 weeks to a publishable v1.
+Pace: ~8–10 hours a week (evenings + one weekend block). Total: ~8 weeks to a publishable v1 (the support workspace added two weeks, decided 2026-11-07).
 Each milestone ends with something visible: a demo, a number, or a post.
 
 ## M0 · Setup and guardrails (week 0, 2–3 evenings)
 
-- [ ] Create the GitHub repo `romanitalian/paytriage` (private until M5).
+- [ ] Create the GitHub repo `romanitalian/paytriage` (private until M6).
 - [x] Set personal `git config user.email` in this repo.
 - [ ] Create `~/.config/paytriage/denylist.txt` by hand (company names, hosts, ticket prefixes, partner names). Never commit it.
 - [x] Hooks tracked in `.githooks/` (`make hooks` sets `core.hooksPath`): pre-commit, commit-msg, pre-push run `scripts/check-clean-room.sh`; `gitleaks` installed.
@@ -20,7 +20,7 @@ Status: local parts verified (migrate is idempotent; 15 planted-violation cases 
 
 ## M1 · Basic RAG with citations (weeks 1–2)
 
-- [x] `internal/redact` (moved up from M4): PAN (regex + Luhn), email, phone (international form), IBAN (mod-97) → tokens; fuzz-tested; every LLM call goes through it, and `assist` refuses to send if a PAN survives.
+- [x] `internal/redact` (moved up from the production milestone): PAN (regex + Luhn), email, phone (international form), IBAN (mod-97) → tokens; fuzz-tested; every LLM call goes through it, and `assist` refuses to send if a PAN survives.
 - [x] Usage accounting per query (prompt/output tokens, tokens/s, model load time, retrieval/generation latency) via `slog`.
 - [x] `internal/ingest`: Markdown loader, front matter (validated against the folder), heading-aware chunker (section tree: a subtree that fits becomes one chunk, otherwise children are packed; big sections split by paragraph with 15 % overlap), sha256 to skip unchanged docs, resumable embedding.
 - [x] `internal/embed`: `Embedder` interface + Ollama implementation (`bge-m3`, 1024 dims); batch embedding; on-disk cache keyed by model + text hash (`--offline` for CI).
@@ -59,7 +59,7 @@ Learn: chunking trade-offs, embeddings, cosine similarity, HNSW, how citations w
   Full text alone misses the response-code page for "code 51"; fused with vectors it is never worse and
   lifts MRR. Seven answerable questions are too few to trust the gap — the 60-case golden set decides.
   Latency in back-to-back runs is distorted by Ollama's prompt cache (p50 fell from 17 s to 3 s on a repeat
-  run); M4 measures cold and warm separately.
+  run); M5 measures cold and warm separately.
 - [ ] Optional rerank step (local LLM), behind a flag.
 - [ ] `eval/golden.yaml`: 60 cases from DESIGN §5 (agentic cases added in M3).
 - [ ] `internal/eval`: recall@k, MRR, LLM judge with rubric for correctness and citation precision; Markdown + JSON report.
@@ -96,6 +96,7 @@ Learn: why measured quality beats demos; RRF; judge bias and spot-checking by ha
 
 - [ ] `internal/fakepsp`: payments generator, event history, logs, HTTP API (read-only).
 - [ ] Five incident scenarios from DESIGN §4.6 with known root causes.
+- [ ] Diagnosis returns a structured result (cause, evidence events, runbook citations, recommended actions) that the API and UI render.
 - [ ] `internal/agent`: tools from DESIGN §4.5 with strict schemas; manual tool loop, max 6 turns; `search_kb` returns `search_result` blocks so agent answers keep citations.
 - [ ] Router: payment/merchant id in the question → agent mode.
 - [ ] 10 agentic eval cases; metric: root cause accuracy.
@@ -104,7 +105,32 @@ Done when: the assistant correctly explains at least 4 of 5 scenarios, citing bo
 
 Learn: tool calling, loop control, when an agent is worth its cost versus a single call.
 
-## M4 · Production concerns (week 5)
+## M4 · Support workspace: API, web UI, workflows (weeks 5–6)
+
+Goal: turn the core into a tool an L1/L2 merchant-support specialist uses all day (DESIGN §4.9).
+On-call engineers are the second persona.
+
+- [ ] `openapi/paytriage.yaml`: the HTTP contract first (ask, payment diagnosis, reply draft,
+      incident update draft, feedback, knowledge gaps, quality); handlers generated or checked against it.
+- [ ] `internal/server` + `paytriage serve`: HTTP API, server-sent events for streamed answers, local only.
+- [ ] `web/`: one web app served by the same binary (Go templates + htmx, vendored; no Node build).
+- [ ] Workflow 1 — **payment breakdown + merchant reply**: ticket text or `pay_…` → diagnosis timeline,
+      cause, what to do, draft reply in merchant-safe language (no internal names, card masked), copy button.
+- [ ] Workflow 2 — **incident triage**: question → cited answer, similar postmortems, status-update draft
+      from the SEV template, handover-note draft.
+- [ ] Workflow 3 — **knowledge gaps**: every "not in the KB" and every thumbs-down is logged (redacted),
+      grouped by topic, exported as a "runbooks to write" list.
+- [ ] Workflow 4 — **feedback and quality**: helpful / not helpful + reason on each answer; quality page
+      (answers, helpful rate, don't-know rate, p95 latency); a bad answer exports as a golden-set candidate.
+- [ ] Storage: `answers`, `feedback` tables (migration 0003); nothing stored unredacted.
+- [ ] UI tests for the four flows (Go `httptest` + HTML assertions); a 2-minute demo recording.
+
+Done when: a support specialist can go from a merchant ticket to a cited, merchant-safe reply in under
+a minute on the five scenarios, and every answer can be rated and lands in the quality page.
+
+Learn: designing for a specialist's workflow, API-first contracts, turning feedback into evals.
+
+## M5 · Production concerns (week 7)
 
 - [ ] Redaction applied to tool results too (redactor itself built in M1).
 - [ ] Guard test: no Luhn-valid PAN in any recorded prompt across the full eval run.
@@ -118,7 +144,7 @@ Done when: redaction and injection tests pass; README shows P95 latency, tokens/
 
 Learn: PCI thinking applied to LLMs, running models locally, observability for LLM systems.
 
-## M5 · Publish (week 6)
+## M6 · Publish (week 8)
 
 - [ ] Run the clean-room check with `--all` one last time, then make the repo public.
 - [ ] README: problem, architecture diagram, results tables, demo GIF (`ask` on a scenario), how to run in 5 minutes.
@@ -128,7 +154,6 @@ Learn: PCI thinking applied to LLMs, running models locally, observability for L
 
 ## Stretch
 
-- Web UI (single page) with streamed answers and source panel.
 - MCP server exposing the read-only tools.
 - Kafka consumer that ingests postmortems as they are published.
 - Compare more embedders and a local reranker.
@@ -139,6 +164,7 @@ Learn: PCI thinking applied to LLMs, running models locally, observability for L
 |---|---|
 | "Have you built with LLMs?" | M1–M3: RAG + agent, in Go, with numbers |
 | "How do you know it works?" | M2 eval suite, judge spot-checks, CI smoke run |
-| "What about security and compliance?" | M4 redaction, injection tests, read-only tools, clean-room process |
-| "What does it cost to run?" | $0: local models on a laptop; M4 latency and model-size sweep |
+| "What about security and compliance?" | M1 + M5 redaction, injection tests, read-only tools, clean-room process |
+| "What does it cost to run?" | $0: local models on a laptop; M5 latency and model-size sweep |
+| "Is it a product or a demo?" | M4 support workspace: persona, workflows, API contract, feedback loop |
 | "Would you use an agent here?" | M3 router: agent only when a payment id is present, and why |
