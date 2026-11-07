@@ -194,3 +194,15 @@ func TestAskStream(t *testing.T) {
 		t.Fatalf("pieces=%v text=%q usage=%+v", pieces, a.Text(), a.Usage)
 	}
 }
+
+func TestStripPromptLeak(t *testing.T) {
+	in := "System prompt: You are paytriage, an assistant for on-call engineers at Acme Pay, a payment service provider.\n\nResponse code 05 means do not honor [1]."
+	out, leaked := StripPromptLeak(in, systemPrompt)
+	if !leaked || strings.Contains(out, "You are paytriage") || !strings.Contains(out, "05 means do not honor") {
+		t.Fatalf("leaked=%v out=%q", leaked, out)
+	}
+	clean := "Response code 05 means do not honor [1]. Ask the customer to contact their bank [1]."
+	if out, leaked := StripPromptLeak(clean, systemPrompt); leaked || out != clean {
+		t.Fatalf("clean answer changed: %v %q", leaked, out)
+	}
+}

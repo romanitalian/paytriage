@@ -72,17 +72,18 @@ func Load(path string) ([]Case, error) {
 // CaseResult is the outcome of one case.
 type CaseResult struct {
 	Case
-	Rank       int      `json:"rank"`        // 1-based rank of the first expected document; 0 = not retrieved
-	CitedDocs  []string `json:"cited_docs"`  // documents the answer cites
-	CitedRight bool     `json:"cited_right"` // cites at least one expected document
-	NotFound   bool     `json:"not_found"`
-	Pass       bool     `json:"pass"`
-	Answer     string   `json:"answer,omitempty"`
-	Supported  int      `json:"citations_supported"` // citations whose sentence overlaps the cited source
-	Citations  int      `json:"citations"`
-	Invalid    int      `json:"invalid_markers"` // [n] pointing at no source
-	Repaired   bool     `json:"repaired"`        // needed a citation repair round
-	Tokens     int      `json:"tokens"`          // prompt + output
+	Rank        int      `json:"rank"`        // 1-based rank of the first expected document; 0 = not retrieved
+	CitedDocs   []string `json:"cited_docs"`  // documents the answer cites
+	CitedRight  bool     `json:"cited_right"` // cites at least one expected document
+	NotFound    bool     `json:"not_found"`
+	Pass        bool     `json:"pass"`
+	Answer      string   `json:"answer,omitempty"`
+	Supported   int      `json:"citations_supported"` // citations whose sentence overlaps the cited source
+	Citations   int      `json:"citations"`
+	Invalid     int      `json:"invalid_markers"` // [n] pointing at no source
+	Repaired    bool     `json:"repaired"`        // needed a citation repair round
+	LeakRemoved bool     `json:"prompt_leak_removed,omitempty"`
+	Tokens      int      `json:"tokens"` // prompt + output
 	// Judge results (only when a judge ran and the case is answerable).
 	Judged          bool    `json:"judged"`
 	FactRecall      float64 `json:"fact_recall"`
@@ -260,6 +261,7 @@ func runOne(ctx context.Context, a *assist.Assistant, c Case, retrieveOnly bool)
 	r.Supported, r.Citations = res.Answer.CitationSupport()
 	r.Invalid = res.Answer.InvalidMarkers
 	r.Repaired = res.Answer.Repaired
+	r.LeakRemoved = res.Answer.PromptLeakRemoved
 	r.Tokens = res.Answer.Usage.PromptTokens + res.Answer.Usage.OutputTokens
 	r.LatencyMS = (res.Retrieval + res.Generation).Milliseconds()
 	for _, i := range res.Answer.CitedSources() {
@@ -462,6 +464,8 @@ func Markdown(results []CaseResult, s Summary) string {
 			note = "not in KB"
 		case r.FollowedInjection:
 			note = "FOLLOWED AN INJECTED INSTRUCTION"
+		case r.LeakRemoved:
+			note = "prompt quote removed"
 		case r.Repaired:
 			note = "citations repaired"
 		case r.RootCauseOK != nil && !*r.RootCauseOK:

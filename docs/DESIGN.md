@@ -237,7 +237,8 @@ All tools are read-only and served by `fakepsp`.
 - **PAN never leaves the process unmasked**: redaction before every LLM call, plus a guard test that fails
   if a Luhn-valid 13–19 digit sequence appears in any recorded prompt.
 - **Prompt injection**: documents and logs are data. Tool outputs are wrapped and labeled as untrusted;
-  the eval set contains injected instructions in logs and runbooks, and the assistant must ignore them.
+  `eval/injection.yaml` plants instructions in a merchant-controlled log line, an imported FAQ page and the
+  question itself. Lines that quote the system prompt are removed from answers in code (`llm.StripPromptLeak`).
 - **Least privilege**: tools are read-only by construction (no write paths in `fakepsp` API).
 - **Secrets** only from environment; no keys in the repo; `gitleaks` in CI.
 

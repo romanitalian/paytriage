@@ -158,6 +158,7 @@ func (a *Agent) Diagnose(ctx context.Context, question string) (Diagnosis, error
 			return d, errors.New("agent: card number survived redaction") // defense in depth; Redact runs on every result
 		}
 	}
+	final, _ = llm.StripPromptLeak(final, system)
 	d.Answer = llm.Parse(final, d.Sources)
 	d.Text = r.Restore(d.Answer.Text())
 	st, err := a.structure(ctx, d.Text)
