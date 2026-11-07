@@ -130,23 +130,26 @@ Learn: tool calling, loop control, when an agent is worth its cost versus a sing
 Goal: turn the core into a tool an L1/L2 merchant-support specialist uses all day (DESIGN §4.9).
 On-call engineers are the second persona.
 
-- [ ] `openapi/paytriage.yaml`: the HTTP contract first (ask, payment diagnosis, reply draft,
-      incident update draft, feedback, knowledge gaps, quality); handlers generated or checked against it.
-- [ ] `internal/server` + `paytriage serve`: HTTP API, server-sent events for streamed answers, local only.
-- [ ] `web/`: one web app served by the same binary (Go templates + htmx, vendored; no Node build).
-- [ ] Workflow 1 — **payment breakdown + merchant reply**: ticket text or `pay_…` → diagnosis timeline,
-      cause, what to do, draft reply in merchant-safe language (no internal names, card masked), copy button.
-- [ ] Workflow 2 — **incident triage**: question → cited answer, similar postmortems, status-update draft
-      from the SEV template, handover-note draft.
-- [ ] Workflow 3 — **knowledge gaps**: every "not in the KB" and every thumbs-down is logged (redacted),
-      grouped by topic, exported as a "runbooks to write" list.
-- [ ] Workflow 4 — **feedback and quality**: helpful / not helpful + reason on each answer; quality page
-      (answers, helpful rate, don't-know rate, p95 latency); a bad answer exports as a golden-set candidate.
-- [ ] Storage: `answers`, `feedback` tables (migration 0003); nothing stored unredacted.
-- [ ] UI tests for the four flows (Go `httptest` + HTML assertions); a 2-minute demo recording.
+- [x] `openapi/paytriage.yaml`: the HTTP contract (7 operations); a test checks every operation is routed.
+- [x] `internal/server` + `paytriage serve`: HTTP API, localhost only unless `--allow-remote`, strict JSON
+      (unknown fields rejected, 64 KiB limit), CSP and security headers. Streaming (SSE) moves to M5.
+- [x] `web/`: one page, plain JS (no dependencies), text-only rendering of model output; five tabs.
+- [x] Workflow 1 — **payment breakdown + merchant reply**: ticket → timeline, root cause, evidence, actions, cited
+      answer, tool calls, merchant-safe reply draft with copy button.
+- [x] Workflow 2 — **incident triage**: facts → SEV, status update (next-update time enforced), handover note,
+      similar postmortems.
+- [x] Workflow 3 — **knowledge gaps**: "not in the KB" and thumbs-down answers grouped by closest document.
+- [x] Workflow 4 — **feedback and quality**: helpful / not helpful + reason; quality by day; export as a golden case.
+- [x] Storage: `answers`, `feedback` (migration 0003); question, answer and reason stored redacted.
+- [x] Handler tests on fakes (contract, redaction on storage, reply sanitizing, limits, errors).
+- [ ] A 2-minute demo recording (M6).
 
 Done when: a support specialist can go from a merchant ticket to a cited, merchant-safe reply in under
 a minute on the five scenarios, and every answer can be rated and lands in the quality page.
+Status (2026-11-07): ticket → reply in ~50 s for pay_7Hq2 and pay_3Ds023a with the right cause; rating, gaps,
+quality and golden export checked live in the browser. Found and fixed live: the model asked a merchant to
+"enable failover" (an Acme Pay setting) despite the prompt — now enforced in code; incident updates said
+"shortly" instead of a time — now enforced in code.
 
 Learn: designing for a specialist's workflow, API-first contracts, turning feedback into evals.
 

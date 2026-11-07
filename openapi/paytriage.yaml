@@ -1,0 +1,231 @@
+openapi: 3.1.0
+info:
+  title: paytriage
+  version: 0.4.0
+  description: |
+    Support workspace API (DESIGN §4.9). Local only: the server binds to localhost and has no accounts in v1.
+    Read-only towards payments: nothing here sends, refunds or changes configuration.
+    Every stored question and answer is redacted (card numbers, IBANs, emails, phones).
+servers:
+  - url: http://localhost:8080
+paths:
+  /v1/ask:
+    post:
+      summary: Question to cited answer from the knowledge base
+      operationId: ask
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AskRequest" }
+      responses:
+        "200":
+          description: Answer with sources
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Answer" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/diagnose:
+    post:
+      summary: Ticket text or payment/merchant id to diagnosis and a merchant reply draft
+      operationId: diagnose
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DiagnoseRequest" }
+      responses:
+        "200":
+          description: Diagnosis
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Diagnosis" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/incidents/updates/draft:
+    post:
+      summary: Incident facts to a status update in the SEV template, plus similar postmortems
+      operationId: draftIncidentUpdate
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/IncidentUpdateRequest" }
+      responses:
+        "200":
+          description: Draft update
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IncidentUpdate" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/feedback:
+    post:
+      summary: Rate an answer
+      operationId: feedback
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Feedback" }
+      responses:
+        "204": { description: Stored }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { description: Unknown answer id }
+  /v1/gaps:
+    get:
+      summary: Questions the assistant could not answer or answered badly, grouped by topic
+      operationId: gaps
+      parameters:
+        - { name: days, in: query, schema: { type: integer, minimum: 1, maximum: 365, default: 30 } }
+      responses:
+        "200":
+          description: Gap groups
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/GapGroup" }
+  /v1/quality:
+    get:
+      summary: Daily quality numbers
+      operationId: quality
+      parameters:
+        - { name: days, in: query, schema: { type: integer, minimum: 1, maximum: 365, default: 30 } }
+      responses:
+        "200":
+          description: Quality by day
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/QualityDay" }
+  /v1/answers/{id}/golden:
+    get:
+      summary: An answer exported as a golden-set candidate (YAML)
+      operationId: goldenCandidate
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: YAML case to review and paste into eval/golden.yaml
+          content:
+            text/yaml:
+              schema: { type: string }
+        "404": { description: Unknown answer id }
+components:
+  responses:
+    BadRequest:
+      description: Invalid input
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Unavailable:
+      description: The local model or database is not available
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error: { type: string }
+    AskRequest:
+      type: object
+      required: [question]
+      properties:
+        question: { type: string, minLength: 3, maxLength: 4000 }
+    Source:
+      type: object
+      required: [n, document_id, heading]
+      properties:
+        n: { type: integer, description: "Number used in [n] markers" }
+        document_id: { type: string }
+        doc_type: { type: string }
+        heading: { type: string }
+        body: { type: string }
+    Answer:
+      type: object
+      required: [id, text, sources, not_found]
+      properties:
+        id: { type: string, description: "Answer id for feedback" }
+        text: { type: string, description: "Answer with [n] markers" }
+        sources: { type: array, items: { $ref: "#/components/schemas/Source" } }
+        cited: { type: array, items: { type: integer } }
+        not_found: { type: boolean }
+        latency_ms: { type: integer }
+    DiagnoseRequest:
+      type: object
+      required: [ticket]
+      properties:
+        ticket: { type: string, minLength: 3, maxLength: 8000, description: "Merchant's message; must name a pay_… or m_… id" }
+    Step:
+      type: object
+      properties:
+        tool: { type: string }
+        args: { type: string }
+        auto: { type: boolean }
+        error: { type: string }
+    Diagnosis:
+      type: object
+      required: [id, text, root_cause, actions, merchant_reply, sources]
+      properties:
+        id: { type: string }
+        text: { type: string }
+        root_cause: { type: string }
+        evidence: { type: array, items: { type: string } }
+        actions: { type: array, items: { type: string } }
+        merchant_reply: { type: string, description: "Merchant-safe draft: no internal names, card masked" }
+        sources: { type: array, items: { $ref: "#/components/schemas/Source" } }
+        cited: { type: array, items: { type: integer } }
+        steps: { type: array, items: { $ref: "#/components/schemas/Step" } }
+        timeline:
+          type: array
+          items:
+            type: object
+            properties:
+              payment_id: { type: string }
+              type: { type: string }
+              at: { type: string, format: date-time }
+              detail: { type: string }
+        latency_ms: { type: integer }
+    IncidentUpdateRequest:
+      type: object
+      required: [facts]
+      properties:
+        facts: { type: string, minLength: 3, maxLength: 4000, description: "What on-call knows so far, free text" }
+        severity: { type: string, enum: [SEV1, SEV2, SEV3] }
+    IncidentUpdate:
+      type: object
+      required: [id, status_update, handover_note, similar]
+      properties:
+        id: { type: string }
+        severity: { type: string }
+        status_update: { type: string }
+        handover_note: { type: string }
+        next_update_minutes: { type: integer }
+        similar: { type: array, items: { $ref: "#/components/schemas/Source" } }
+    Feedback:
+      type: object
+      required: [answer_id, helpful]
+      properties:
+        answer_id: { type: string }
+        helpful: { type: boolean }
+        reason: { type: string, maxLength: 1000 }
+    GapGroup:
+      type: object
+      properties:
+        topic: { type: string, description: "Closest document heading, or 'no match'" }
+        count: { type: integer }
+        questions: { type: array, items: { type: string } }
+    QualityDay:
+      type: object
+      properties:
+        day: { type: string, format: date }
+        answers: { type: integer }
+        rated: { type: integer }
+        helpful_rate: { type: number }
+        dont_know_rate: { type: number }
+        p95_latency_ms: { type: integer }

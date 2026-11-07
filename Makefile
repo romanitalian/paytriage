@@ -10,7 +10,7 @@ export GONOPROXY :=
 export GONOSUMDB :=
 export GOFLAGS := -mod=mod
 
-.PHONY: help up down migrate ingest ask eval eval-golden eval-agent eval-retrieval build test test-db lint clean-room clean-room-all public-modules hooks
+.PHONY: help up down migrate ingest ask eval eval-golden eval-agent eval-retrieval serve build test test-db lint clean-room clean-room-all public-modules hooks
 
 help:
 	@grep -E '^[a-z-]+:.*?## ' $(MAKEFILE_LIST) | awk -F':.*?## ' '{printf "  %-16s %s\n", $$1, $$2}'
@@ -41,6 +41,9 @@ eval-agent: ## agentic diagnosis cases on the synthetic PSP, with the judge
 
 eval-retrieval: ## score retrieval only, no LLM calls
 	PAYTRIAGE_DATABASE_URL='$(DATABASE_URL)' go run ./cmd/paytriage eval --retrieve-only
+
+serve: ## support workspace at http://127.0.0.1:8080
+	PAYTRIAGE_DATABASE_URL='$(DATABASE_URL)' go run ./cmd/paytriage serve
 
 build: ## build the CLI into bin/
 	go build -o bin/paytriage ./cmd/paytriage

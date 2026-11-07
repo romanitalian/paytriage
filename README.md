@@ -4,7 +4,7 @@
 Ask it why a payment failed or what a decline code means. It answers from runbooks and
 postmortems with citations, and checks the payment itself through read-only tools.
 
-> Status: M0–M2 done (local RAG with citations, hybrid retrieval, 45-case golden set with a local judge); M3 (agent + synthetic PSP) next. See [docs/DESIGN.md](docs/DESIGN.md) and [docs/PLAN.md](docs/PLAN.md).
+> Status: M0–M4 done — local RAG with citations, hybrid retrieval, golden set with a local judge, agent on a synthetic PSP, and a support workspace (`make serve`, http://127.0.0.1:8080). M5 (production concerns) next. See [docs/DESIGN.md](docs/DESIGN.md) and [docs/PLAN.md](docs/PLAN.md).
 
 ## Why
 
@@ -50,6 +50,7 @@ ollama pull qwen3:14b      # answers
 make up migrate ingest     # PostgreSQL + pgvector, schema, corpus → chunks → vectors
 make ask Q="What does response code 91 mean and what do we do?"
 make eval                  # 10-question smoke set; `make eval-retrieval` skips generation
+make serve                 # support workspace: web UI + API at http://127.0.0.1:8080
 make test-db               # unit + database tests
 ```
 

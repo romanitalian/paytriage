@@ -114,7 +114,7 @@ Everything runs locally with `docker compose` (PostgreSQL + pgvector, optional O
 | `internal/obs` | OpenTelemetry traces, Prometheus metrics, structured logs (`slog`) |
 | `internal/server` | HTTP API from `openapi/paytriage.yaml`, SSE streaming, feedback and answer log |
 | `internal/workflow` | Support workflows: diagnosis → reply draft, incident update draft, gap grouping |
-| `web/` | Web UI templates and vendored htmx, embedded in the binary |
+| `web/` | Web UI: one HTML page, plain JS and CSS, embedded in the binary |
 
 ### 4.2 Data model
 
@@ -275,10 +275,12 @@ API first: `openapi/paytriage.yaml` is the contract; the web UI uses only that A
 | `POST /v1/replies/draft` | Diagnosis → reply for the merchant: plain language, no internal service names, card masked |
 | `POST /v1/incidents/updates/draft` | Facts + severity → status update in the SEV template; handover note |
 | `POST /v1/feedback` | Helpful / not helpful + reason for an answer id |
+| `GET /v1/answers/{id}/golden` | An answer as a golden-set case (YAML) for a human to review |
 | `GET /v1/gaps` | "Not in the KB" and thumbs-down answers grouped by topic: runbooks to write |
 | `GET /v1/quality` | Answers, helpful rate, don't-know rate, p95 latency, by day |
 
-Web UI (`web/`, served by the same binary; Go templates + htmx, vendored, no Node build):
+Web UI (`web/`, served by the same binary; one HTML page with plain JavaScript, no dependencies, no build step —
+chosen over htmx so nothing has to be downloaded and model output is only ever inserted as text):
 
 | Screen | What the specialist does there |
 |---|---|
@@ -289,8 +291,9 @@ Web UI (`web/`, served by the same binary; Go templates + htmx, vendored, no Nod
 
 Rules:
 - **Read-only**: no "send", no refunds, no config changes. The specialist copies the reply into their own tool.
-- **Merchant-safe replies**: the draft never mentions internal services (`router`, `ledger` …), acquirer names
-  unless the merchant already knows them, or anything not in the cited sources; card numbers stay masked.
+- **Merchant-safe replies**: the draft never mentions internal services (`router`, `ledger` …) or asks the merchant to
+  change what only Acme Pay controls (failover, routing, acquirers); card numbers stay masked. The prompt asks for it
+  and `workflow.SafeReply` enforces it, because the local model sometimes ignored the prompt.
 - **Stored redacted**: `answers` and `feedback` keep only redacted text (migration 0003).
 - **Local only**: the server binds to localhost by default; no accounts in v1 (single-user, like the CLI).
 
@@ -351,7 +354,7 @@ paytriage/
   migrations/             SQL migrations
   deploy/                 docker-compose.yml, grafana dashboards
   openapi/                paytriage.yaml (HTTP contract)
-  web/                    templates, htmx (embedded)
+  web/                    index.html, app.js, style.css (embedded)
   docs/                   DESIGN.md, PLAN.md, WORLD.md (world bible, not ingested), decisions/
   scripts/, .githooks/    clean-room guard and the hooks that run it
 ```

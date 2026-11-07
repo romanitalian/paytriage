@@ -25,7 +25,7 @@ usage:
   paytriage ingest [flags]               load corpus/ into the knowledge base
   paytriage ask [flags] "question"       answer with citations; pay_… / m_… → agent with tools
   paytriage eval [flags]                 run a question set (default eval/m1-smoke.yaml)
-  paytriage serve                        HTTP API                            (M4)
+  paytriage serve [flags]                support workspace: web UI + HTTP API (default http://127.0.0.1:8080)
 
 ask flags:
   --explain         also print every retrieved chunk with its score
@@ -42,6 +42,10 @@ eval flags:
   --judge MODEL     grading model (default gemma3:12b); --judge= disables it
   plus --k, --model, --think as for ask
 
+serve flags:
+  --addr HOST:PORT  listen address (default 127.0.0.1:8080; loopback only unless --allow-remote)
+  plus --model, --think, --k, --chunk, --retrieval, --embed-model
+
 ingest flags:
   --corpus DIR      corpus root (default corpus)
   --offline         fail on embedding-cache misses instead of calling Ollama
@@ -57,8 +61,6 @@ env:
   OLLAMA_HOST              default http://localhost:11434 (embeddings and answers; everything runs locally)
   PAYTRIAGE_LOG=debug      verbose logs
 `
-
-var errNotYet = errors.New("not implemented yet")
 
 func main() {
 	level := slog.LevelInfo
@@ -91,7 +93,7 @@ func run(ctx context.Context, args []string) error {
 	case "eval":
 		return runEval(ctx, args[1:])
 	case "serve":
-		return fmt.Errorf("%s: %w", args[0], errNotYet)
+		return runServe(ctx, args[1:])
 	case "help", "-h", "--help":
 		fmt.Print(usage)
 		return nil

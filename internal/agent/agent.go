@@ -368,8 +368,11 @@ var structSchema = map[string]any{
 
 const structSystem = `You turn a payment diagnosis written for support staff into JSON.
 root_cause: one sentence. evidence: short data points. actions: short steps for Acme Pay staff.
-merchant_reply: a short, polite reply Acme Pay support can send to the merchant: plain language, what happened
-to their payment and what they or their customer should do. Never mention internal services (router, ledger,
+merchant_reply: a short, polite reply Acme Pay support can send to the merchant, in plain language:
+what happened to the payment, whether the customer was charged, and what the merchant or their customer can do
+(for example retry the payment, ask the customer to use another card, fix their own endpoint or page).
+The merchant cannot change Acme Pay's routing, failover, acquirers, timeouts or card updater — never ask them to;
+if the fix is on Acme Pay's side, say Acme Pay is handling it. Never mention internal services (router, ledger,
 gateway, dispatcher, status-poller, card-updater), internal ids other than the payment id, or full card numbers.
 Use only facts in the diagnosis.`
 
