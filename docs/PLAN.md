@@ -70,6 +70,28 @@ Done when: README has a results table with the baseline and the best configurati
 
 Learn: why measured quality beats demos; RRF; judge bias and spot-checking by hand.
 
+- [x] Results (2026-11-07, golden set 45 cases, chunk 400, hybrid, judge gemma3:12b, generator qwen3:14b):
+
+  | Config | MRR | Answer correctness (judge) | Citation precision (judge) | p50 / p95 latency |
+  |---|---|---|---|---|
+  | Default (thinking off) | 0.88 | 0.73 | 0.97 | 22 s / 30 s |
+  | Thinking on (`--think`) | 0.88 | 0.87 | 0.99 | 41 s / 51 s |
+
+  Retrieval grid (retrieval only, recall@5 / MRR):
+
+  | Chunk | Embedder | Retrieval | Recall@5 | MRR |
+  |---|---|---|---|---|
+  | 400 | bge-m3 | vector / hybrid | 1.00 / 1.00 | 0.88 / 0.88 |
+  | 400 | mxbai-embed-large | vector / hybrid | 0.97 / 1.00 | 0.88 / 0.89 |
+  | 800 | bge-m3 | vector / hybrid | 1.00 / 1.00 | 0.89 / 0.88 |
+  | 800 | mxbai-embed-large | vector / hybrid | 0.97 / 1.00 | 0.88 / 0.87 |
+  | 400 / 800 | bge-m3 | full text only | 0.97 / 1.00 | 0.82 / 0.70 |
+
+  Reading: retrieval is saturated on this set, so chunk size and embedder do not change the outcome.
+  Thinking gives the largest measured gain in answer correctness (+0.14) for about 2× latency.
+  Caveats: one run per config; the judge is a local model and has not yet been checked by hand (20 cases pending);
+  the baseline run had one judge error that the thinking run did not.
+
 ## M3 · Agent and synthetic PSP (weeks 3–4)
 
 - [ ] `internal/fakepsp`: payments generator, event history, logs, HTTP API (read-only).
