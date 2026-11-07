@@ -63,8 +63,8 @@ func (p *PSP) ProviderStatus(acquirer string, from, to time.Time) (ProviderStatu
 		}
 		st.Payments++
 		lat = append(lat, x.AuthLatencyMS)
-		switch {
-		case x.Status == "declined":
+		switch x.Status {
+		case "declined":
 			codes[x.DeclineCode]++
 			if x.DeclineCode == "91" {
 				timeouts++

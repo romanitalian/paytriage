@@ -1,6 +1,7 @@
 package fakepsp
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -157,7 +158,8 @@ func TestHTTP(t *testing.T) {
 		"/payments/pay_nope":                                                          404,
 		"/providers/kestrel/status?from=yesterday":                                    400,
 	} {
-		resp, err := http.Get(srv.URL + path)
+		req, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, srv.URL+path, nil)
+		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -166,7 +168,7 @@ func TestHTTP(t *testing.T) {
 			t.Errorf("GET %s = %d, want %d", path, resp.StatusCode, want)
 		}
 	}
-	req, _ := http.NewRequest(http.MethodPost, srv.URL+"/payments/pay_7Hq2", nil)
+	req, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, srv.URL+"/payments/pay_7Hq2", nil)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)

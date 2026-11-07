@@ -38,7 +38,7 @@ type gen struct {
 // Generate builds the world. The same seed always gives the same world.
 func Generate(seed uint64) *PSP {
 	g := &gen{
-		r: rand.New(rand.NewPCG(seed, seed^0x9e3779b97f4a7c15)),
+		r: rand.New(rand.NewPCG(seed, seed^0x9e3779b97f4a7c15)), //nolint:gosec // G404: synthetic data must be reproducible from a seed
 		psp: &PSP{
 			payments:  map[string]*Payment{},
 			events:    map[string][]Event{},
