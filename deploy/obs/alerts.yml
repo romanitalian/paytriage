@@ -1,0 +1,71 @@
+# Alert rules for the support workspace. Prometheus evaluates them; with no Alertmanager configured
+# they show as firing in Prometheus (Alerts) and in Grafana. Thresholds fit a laptop and local models.
+groups:
+  - name: paytriage
+    rules:
+      - alert: PaytriageDown
+        expr: up{job="paytriage"} == 0
+        for: 2m
+        labels: { severity: page }
+        annotations:
+          summary: paytriage server is not answering /metrics
+          runbook: "Check the process (make serve-obs) and /healthz."
+
+      - alert: PaytriageModelUnavailable
+        expr: sum(increase(paytriage_http_requests_total{code="503"}[5m])) > 0
+        labels: { severity: page }
+        annotations:
+          summary: Requests fail because the local model or database is unavailable
+          runbook: "GET /readyz names the missing part: start Ollama or run make up, pull the model."
+
+      - alert: PaytriageServerErrors
+        expr: |
+          sum(rate(paytriage_http_requests_total{code=~"5..",code!="503"}[10m]))
+            / sum(rate(paytriage_http_requests_total{route=~"[A-Z]+ /v1/.*"}[10m])) > 0.05
+        for: 10m
+        labels: { severity: ticket }
+        annotations:
+          summary: More than 5% of API calls fail with a server error
+          runbook: "Open the error spans in Tempo (status = error) and the matching logs in Loki."
+
+      - alert: PaytriageSlowDiagnosis
+        expr: |
+          histogram_quantile(0.95, sum by (le) (rate(paytriage_http_request_duration_seconds_bucket{route="POST /v1/diagnose"}[15m]))) > 120
+        for: 15m
+        labels: { severity: ticket }
+        annotations:
+          summary: p95 ticket diagnosis is slower than 2 minutes
+          runbook: "Check tokens/s and model load time on the dashboard: memory pressure or another model evicting this one."
+
+      - alert: PaytriageSlowGeneration
+        expr: |
+          histogram_quantile(0.5, sum by (le, model) (rate(paytriage_llm_generation_tokens_per_second_bucket[15m]))) < 5
+        for: 15m
+        labels: { severity: ticket }
+        annotations:
+          summary: The local model generates fewer than 5 tokens/s
+          runbook: "Thermal throttling, swap or a model too large for memory; see DESIGN §4.4."
+
+      - alert: PaytriageKnowledgeGaps
+        expr: |
+          (
+            sum(increase(paytriage_answers_not_found_total[1d]))
+              / clamp_min(sum(increase(paytriage_http_requests_total{route=~"POST /v1/ask.*",code="200"}[1d])), 1) > 0.3
+          )
+          and on() (sum(increase(paytriage_http_requests_total{route=~"POST /v1/ask.*",code="200"}[1d])) >= 10)
+        labels: { severity: info }
+        annotations:
+          summary: Over 30% of questions in a day had no answer in the knowledge base
+          runbook: "Open the Gaps tab and write the missing runbooks."
+
+      - alert: PaytriageUnhelpfulAnswers
+        expr: |
+          (
+            sum(increase(paytriage_feedback_total{helpful="false"}[1d]))
+              / clamp_min(sum(increase(paytriage_feedback_total[1d])), 1) > 0.4
+          )
+          and on() (sum(increase(paytriage_feedback_total[1d])) >= 5)
+        labels: { severity: info }
+        annotations:
+          summary: Over 40% of rated answers in a day were marked not helpful
+          runbook: "Read the reasons in Gaps; export bad answers as eval cases and re-run the golden set."

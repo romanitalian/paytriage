@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: paytriage
-  version: 0.6.0
+  version: 0.7.0
   description: |
     Support workspace API (DESIGN §4.9). Local only: the server binds to localhost and has no accounts in v1.
     Read-only towards payments: nothing here sends, refunds or changes configuration.
@@ -133,8 +133,44 @@ paths:
             text/yaml:
               schema: { type: string }
         "404": { description: Unknown answer id }
+  /healthz:
+    get:
+      summary: "Liveness: the process is up"
+      operationId: healthz
+      responses:
+        "200":
+          description: Up
+          content:
+            application/json:
+              schema: { type: object, properties: { status: { type: string } } }
+  /readyz:
+    get:
+      summary: "Readiness: the database answers and the local model is pulled"
+      operationId: readyz
+      responses:
+        "200": { $ref: "#/components/responses/Ready" }
+        "503": { $ref: "#/components/responses/Ready" }
+  /metrics:
+    get:
+      summary: Prometheus metrics (OpenMetrics with trace-id exemplars when the client asks for it)
+      operationId: metrics
+      responses:
+        "200":
+          description: Metrics
+          content:
+            text/plain:
+              schema: { type: string }
 components:
   responses:
+    Ready:
+      description: Readiness by component; a failing component carries its error
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              ready: { type: boolean }
+              checks: { type: object, additionalProperties: { type: string }, description: "component → ok or the error" }
     BadRequest:
       description: Invalid input
       content:

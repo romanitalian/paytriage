@@ -18,6 +18,10 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"go.opentelemetry.io/otel/attribute"
+
+	"github.com/romanitalian/paytriage/internal/telemetry"
 )
 
 // NotFound is the exact sentence the model is told to use when the sources don't answer the question.
@@ -68,6 +72,7 @@ type Usage struct {
 	PromptTokens, OutputTokens int
 	Latency                    time.Duration // wall clock, including model load
 	LoadTime                   time.Duration // time spent loading the model into memory (cold start)
+	PromptTime                 time.Duration // time spent reading the prompt before the first output token
 	TokensPerSecond            float64       // generation speed
 }
 
@@ -197,6 +202,7 @@ type chatResponse struct {
 	PromptEvalCount int     `json:"prompt_eval_count"`
 	EvalCount       int     `json:"eval_count"`
 	LoadDuration    int64   `json:"load_duration"` // nanoseconds
+	PromptDuration  int64   `json:"prompt_eval_duration"`
 	EvalDuration    int64   `json:"eval_duration"`
 	Error           string  `json:"error"`
 }
@@ -267,7 +273,8 @@ func (c *Client) AskStream(ctx context.Context, question string, sources []Sourc
 }
 
 func usageOf(out chatResponse) Usage {
-	u := Usage{PromptTokens: out.PromptEvalCount, OutputTokens: out.EvalCount, LoadTime: time.Duration(out.LoadDuration)}
+	u := Usage{PromptTokens: out.PromptEvalCount, OutputTokens: out.EvalCount, LoadTime: time.Duration(out.LoadDuration),
+		PromptTime: time.Duration(out.PromptDuration)}
 	if out.EvalDuration > 0 {
 		u.TokensPerSecond = float64(out.EvalCount) / time.Duration(out.EvalDuration).Seconds()
 	}
@@ -315,8 +322,32 @@ func (c *Client) send(ctx context.Context, req chatRequest) (chatResponse, error
 // stream posts one /api/chat request. With onChunk == nil it is a normal request; otherwise Ollama
 // streams newline-delimited JSON and onChunk receives each content piece as it arrives. The returned
 // response carries the whole content and the final counters either way.
-func (c *Client) stream(ctx context.Context, req chatRequest, onChunk func(string)) (chatResponse, error) {
-	var out chatResponse
+func (c *Client) stream(ctx context.Context, req chatRequest, onChunk func(string)) (out chatResponse, err error) {
+	ctx, span := telemetry.Start(ctx, "llm.chat",
+		attribute.String("gen_ai.system", "ollama"),
+		attribute.String("gen_ai.operation.name", "chat"),
+		attribute.String("gen_ai.request.model", c.Model),
+		attribute.Bool("llm.stream", onChunk != nil),
+		attribute.Bool("llm.think", c.Think),
+		attribute.Bool("llm.structured", req.Format != nil),
+		attribute.Int("llm.tools", len(req.Tools)),
+		attribute.Int("llm.messages", len(req.Messages)))
+	defer func() {
+		if err != nil {
+			_ = telemetry.Fail(span, err)
+		} else {
+			u := usageOf(out)
+			span.SetAttributes(
+				attribute.String("gen_ai.response.model", out.Model),
+				attribute.Int("gen_ai.usage.input_tokens", u.PromptTokens),
+				attribute.Int("gen_ai.usage.output_tokens", u.OutputTokens),
+				attribute.Int64("llm.load_ms", u.LoadTime.Milliseconds()),
+				attribute.Int64("llm.prompt_ms", u.PromptTime.Milliseconds()),
+				attribute.Float64("llm.tokens_per_second", u.TokensPerSecond),
+				attribute.Int("llm.tool_calls", len(out.Message.ToolCalls)))
+		}
+		span.End()
+	}()
 	if c.Inspect != nil {
 		c.Inspect(req.Messages)
 	}
@@ -402,4 +433,31 @@ func (c *Client) observe(out chatResponse) {
 		model = c.Model
 	}
 	c.OnUsage(model, usageOf(out))
+}
+
+// Ping checks that Ollama answers and has the client's model pulled (readiness).
+func (c *Client) Ping(ctx context.Context) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.BaseURL+"/api/tags", nil)
+	if err != nil {
+		return err
+	}
+	resp, err := c.HTTP.Do(req)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrUnavailable, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	var tags struct {
+		Models []struct {
+			Name string `json:"name"`
+		} `json:"models"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&tags); err != nil {
+		return fmt.Errorf("llm: ollama tags: %w", err)
+	}
+	for _, m := range tags.Models {
+		if m.Name == c.Model || m.Name == c.Model+":latest" {
+			return nil
+		}
+	}
+	return fmt.Errorf("%w: model %s is not pulled (run `ollama pull %s`)", ErrUnavailable, c.Model, c.Model)
 }

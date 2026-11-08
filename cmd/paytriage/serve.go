@@ -15,6 +15,7 @@ import (
 	"github.com/romanitalian/paytriage/internal/obs"
 	"github.com/romanitalian/paytriage/internal/server"
 	"github.com/romanitalian/paytriage/internal/store"
+	"github.com/romanitalian/paytriage/internal/telemetry"
 	"github.com/romanitalian/paytriage/internal/workflow"
 	"github.com/romanitalian/paytriage/web"
 )
@@ -49,7 +50,7 @@ func runServe(ctx context.Context, args []string) error {
 		return err
 	}
 	gen := lf.client()
-	metrics := obs.New()
+	metrics := obs.New(telemetry.Version())
 	gen.OnUsage = metrics.ObserveModel
 	psp := newPSP()
 	s := &server.Server{
@@ -64,6 +65,9 @@ func runServe(ctx context.Context, args []string) error {
 		Web:     web.FS,
 		Model:   gen.Model,
 		Metrics: metrics,
+		Ready: func(ctx context.Context) map[string]error {
+			return map[string]error{"database": st.Pool.Ping(ctx), "model": gen.Ping(ctx)}
+		},
 	}
 	srv := &http.Server{Addr: *addr, Handler: s.Handler(), ReadHeaderTimeout: 10 * time.Second}
 	go func() {
@@ -72,7 +76,7 @@ func runServe(ctx context.Context, args []string) error {
 		defer cancel()
 		_ = srv.Shutdown(shut)
 	}()
-	slog.Info("serve: support workspace", "url", "http://"+*addr, "model", gen.Model)
+	slog.Info("serve: support workspace", "url", "http://"+*addr, "model", gen.Model, "version", telemetry.Version(), "telemetry", telemetry.Enabled())
 	if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}

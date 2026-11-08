@@ -9,6 +9,10 @@ import (
 	"fmt"
 	"sort"
 
+	"go.opentelemetry.io/otel/attribute"
+
+	"github.com/romanitalian/paytriage/internal/telemetry"
+
 	"github.com/romanitalian/paytriage/internal/embed"
 	"github.com/romanitalian/paytriage/internal/store"
 )
@@ -46,11 +50,24 @@ type Retriever struct {
 }
 
 // Retrieve returns the top K chunks for the query, best first.
-func (r *Retriever) Retrieve(ctx context.Context, query string) ([]store.Hit, error) {
+func (r *Retriever) Retrieve(ctx context.Context, query string) (hits []store.Hit, err error) {
 	k := r.K
 	if k <= 0 {
 		k = 8
 	}
+	ctx, span := telemetry.Start(ctx, "retrieve",
+		attribute.String("retrieve.mode", string(r.mode())),
+		attribute.Int("retrieve.k", k),
+		attribute.String("retrieve.chunker", r.Chunker),
+		attribute.Int("retrieve.query_chars", len(query)))
+	defer func() {
+		_ = telemetry.Fail(span, err)
+		span.SetAttributes(attribute.Int("retrieve.hits", len(hits)))
+		if len(hits) > 0 {
+			span.SetAttributes(attribute.String("retrieve.top_document", hits[0].DocumentID))
+		}
+		span.End()
+	}()
 	switch r.mode() {
 	case ModeVector:
 		return r.vector(ctx, query, k)
@@ -65,7 +82,10 @@ func (r *Retriever) Retrieve(ctx context.Context, query string) ([]store.Hit, er
 		if err != nil {
 			return nil, err
 		}
-		fts, err := r.Store.FullTextSearch(ctx, r.Chunker, query, n)
+		fctx, fspan := telemetry.Start(ctx, "retrieve.fulltext")
+		fts, err := r.Store.FullTextSearch(fctx, r.Chunker, query, n)
+		_ = telemetry.Fail(fspan, err)
+		fspan.End()
 		if err != nil {
 			return nil, err
 		}
@@ -73,7 +93,10 @@ func (r *Retriever) Retrieve(ctx context.Context, query string) ([]store.Hit, er
 		if rrfK <= 0 {
 			rrfK = 60
 		}
-		return Fuse(rrfK, k, vec, fts), nil
+		_, fuse := telemetry.Start(ctx, "retrieve.fuse", attribute.Int("retrieve.vector_hits", len(vec)), attribute.Int("retrieve.fulltext_hits", len(fts)))
+		hits = Fuse(rrfK, k, vec, fts)
+		fuse.End()
+		return hits, nil
 	}
 }
 
@@ -84,7 +107,9 @@ func (r *Retriever) mode() Mode {
 	return r.Mode
 }
 
-func (r *Retriever) vector(ctx context.Context, query string, k int) ([]store.Hit, error) {
+func (r *Retriever) vector(ctx context.Context, query string, k int) (_ []store.Hit, err error) {
+	ctx, span := telemetry.Start(ctx, "retrieve.vector", attribute.String("embed.model", r.Embedder.Model()))
+	defer func() { _ = telemetry.Fail(span, err); span.End() }()
 	if q, ok := r.Embedder.(embed.QueryPrefixer); ok {
 		query = q.QueryPrefix() + query
 	}

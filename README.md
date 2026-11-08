@@ -21,6 +21,7 @@ leaves the machine. All data is synthetic (a fictional PSP called Acme Pay).
 - [How it works](#how-it-works)
 - [Quick start](#quick-start)
 - [Results](#results)
+- [Observability](#observability)
 - [Safety](#safety)
 - [Limitations](#limitations)
 - [Repository layout](#repository-layout)
@@ -57,10 +58,12 @@ Every answer can be rated, and any answer can be exported as a new eval case.
 - **Redaction**: card numbers (Luhn), IBANs, emails and phones are replaced by tokens before any text reaches
   the model.
 - **Evaluation**: golden set, agent set and injection set, graded by a second local model and spot-checked by hand.
-- **Metrics**: Prometheus `/metrics` with latency by route, tokens per second, model load time, tool calls and ratings.
+- **Observability**: OpenTelemetry traces and logs, Prometheus metrics and a Grafana dashboard, linked to each
+  other (see [Observability](#observability)).
 
 **Stack**: Go 1.26 · PostgreSQL 17 + pgvector · Ollama (`qwen3:14b` answers, `bge-m3` embeddings,
-`gemma3:12b` judge) · Prometheus metrics · Docker Compose. Plain JavaScript for the UI, no framework.
+`gemma3:12b` judge) · OpenTelemetry · Tempo · Loki · Prometheus · Grafana · Docker Compose.
+Plain JavaScript for the UI, no framework.
 
 ## How it works
 
@@ -152,6 +155,26 @@ What this shows:
 
 Every run, its caveats and what changed between runs: [docs/PLAN.md](docs/PLAN.md).
 
+## Observability
+
+```bash
+make obs-up                # OTel Collector, Tempo, Loki, Prometheus, Grafana (about 1 GB of RAM)
+make serve-obs             # the server, sending traces and logs
+open http://127.0.0.1:3030 # Grafana: the paytriage dashboard opens first
+```
+
+- **Traces** show where a request's time goes: retrieval (milliseconds), each model call with tokens,
+  tokens/s, load and prompt-reading time, the agent's evidence and playbooks, the structuring call.
+  Any target can be traced: `make eval-agent OBS=1`.
+- **Logs** carry the trace id; from a trace you open its logs, and from a log line its trace.
+- **Metrics** cover the API, the local model, the agent and answer quality ("not in the knowledge base"
+  share, helpful rate). Latency points carry a trace id, so a slow request opens its trace.
+- **Alerts**: seven Prometheus rules, from "model unavailable" to "over 30% of questions unanswered today".
+- **Probes**: `/healthz` and `/readyz` (database and model).
+- **Privacy**: spans and logs never contain question, answer or document text or card data; a test enforces it.
+
+Without `OTEL_EXPORTER_OTLP_ENDPOINT` telemetry is off and costs nothing. Details: [DESIGN §4.8](docs/DESIGN.md#48-observability).
+
 ## Safety
 
 - **Card data never reaches the model**: during evals every message sent to the model is checked for a
@@ -173,7 +196,7 @@ Every run, its caveats and what changed between runs: [docs/PLAN.md](docs/PLAN.m
 - **Local judge**: `gemma3:12b` grades the answers and makes mistakes; the agent's root causes are checked by hand.
 - **Speed**: 15–70 s per answer on a laptop. Fine for a ticket, slow for a chat.
 - **Single user**: no accounts, no access control, localhost only.
-- **Not done yet**: tracing (OpenTelemetry) and dashboards, retrieval checks in CI, reranking.
+- **Not done yet**: retrieval checks in CI, reranking.
 
 ## Repository layout
 
@@ -193,11 +216,14 @@ internal/
   judge/            local model as grader
   eval/             eval runner and reports
   server/           HTTP API, server-sent events
+  telemetry/        OpenTelemetry traces and logs, privacy test
   obs/              Prometheus metrics
 web/                support workspace UI (plain JavaScript)
 corpus/             knowledge base: runbooks, postmortems, reference, API docs
 eval/               golden, agent and injection sets (run reports go to eval/reports/, not committed)
 openapi/            API contract
+deploy/             Docker Compose: PostgreSQL + pgvector; observability stack and its configs in deploy/obs/
+scripts/            clean-room guard, dashboard generator
 migrations/         SQL schema
 docs/               DESIGN.md (architecture), PLAN.md (milestones and every result), WORLD.md (ground truth)
 ```
@@ -207,7 +233,7 @@ docs/               DESIGN.md (architecture), PLAN.md (milestones and every resu
 A personal portfolio project, built from scratch on public open-source dependencies.
 
 Done: knowledge base with citations, hybrid retrieval, evaluation with a local judge, agent on a synthetic PSP,
-support workspace, redaction and injection tests, streaming, metrics, model-size comparison.
+support workspace, redaction and injection tests, streaming, observability, model-size comparison.
 Next: demo recording and a write-up. Plan and history: [docs/PLAN.md](docs/PLAN.md).
 
 The clean-room process (hooks, CI checks, secret scanning) is described in

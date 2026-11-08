@@ -173,7 +173,12 @@ Learn: designing for a specialist's workflow, API-first contracts, turning feedb
 - [x] Prometheus `/metrics`: requests and latency by route, tokens, tokens/s, model load time, tool calls,
       not-found answers, ratings.
 - [x] Cold vs warm latency measured (below); `keep_alive` 15 min keeps the model warm between questions.
-- [ ] OpenTelemetry traces and a Grafana dashboard.
+- [x] Observability (2026-11-09): OpenTelemetry traces and logs over OTLP → Collector → Tempo and Loki;
+      Prometheus metrics with trace-id exemplars; Grafana dashboard (33 panels) with metrics → traces → logs
+      links; per-step latency from Tempo span metrics; `/healthz`, `/readyz`; seven alert rules;
+      a test that no span carries question, answer, document text or card data. Checked end to end with a
+      real question and two diagnoses. First finding: in a diagnosis most of the model call is reading the
+      evidence prompt (29.7 of 39.4 s for 6,410 prompt tokens), so a tighter evidence bundle is the next latency lever.
 - [x] Model sweep, part 1: `qwen3:8b` vs `qwen3:14b`, thinking off/on (2026-11-08, golden set 45 cases, same retrieval
       and judge, one run per config). Memory is what Ollama reports with a 16k context.
 
@@ -204,7 +209,7 @@ Learn: designing for a specialist's workflow, API-first contracts, turning feedb
 - [ ] Model sweep, part 2: a ~30B model (`qwen3:30b-a3b`, ~19 GB).
 
 Done when: redaction and injection tests pass; README shows P95 latency, tokens/s and the model-size trade-off.
-Status (2026-11-08): redaction and injection pass; 8B vs 14B measured, 30B and traces open.
+Status (2026-11-09): redaction and injection pass; 8B vs 14B measured; observability done. Open: 30B model.
 
 | Check | Result |
 |---|---|

@@ -4,15 +4,20 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"testing/fstest"
 
+	"go.opentelemetry.io/otel"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	"go.yaml.in/yaml/v3"
 
 	"github.com/romanitalian/paytriage/internal/agent"
@@ -123,6 +128,7 @@ func TestContractRoutes(t *testing.T) {
 		t.Fatal(err)
 	}
 	srv, _ := newTestServer(fakeAsker{})
+	srv.Metrics = obs.New("test")
 	h := srv.Handler()
 	param := regexp.MustCompile(`\{[^}]+\}`)
 	n := 0
@@ -137,8 +143,8 @@ func TestContractRoutes(t *testing.T) {
 			}
 		}
 	}
-	if n != 8 {
-		t.Fatalf("contract has %d operations, test expects 8", n)
+	if n != 11 {
+		t.Fatalf("contract has %d operations, test expects 11", n)
 	}
 }
 
@@ -264,7 +270,7 @@ func TestAskStream(t *testing.T) {
 
 func TestMetrics(t *testing.T) {
 	srv, _ := newTestServer(fakeAsker{})
-	srv.Metrics = obs.New()
+	srv.Metrics = obs.New("test")
 	h := srv.Handler()
 	post(t, h, "/v1/ask", map[string]string{"question": "what is 91?"})
 	post(t, h, "/v1/diagnose", map[string]string{"ticket": "why pay_7Hq2?"})
@@ -279,6 +285,59 @@ func TestMetrics(t *testing.T) {
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("metrics missing %q", want)
+		}
+	}
+}
+
+func TestHealthAndReady(t *testing.T) {
+	srv, _ := newTestServer(fakeAsker{})
+	h := srv.Handler()
+	get := func(path string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, path, nil))
+		return rec
+	}
+	if rec := get("/healthz"); rec.Code != http.StatusOK {
+		t.Fatalf("healthz %d", rec.Code)
+	}
+	srv.Ready = func(context.Context) map[string]error {
+		return map[string]error{"database": nil, "model": errors.New("model qwen3:14b is not pulled")}
+	}
+	h = srv.Handler()
+	rec := get("/readyz")
+	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), `"database":"ok"`) || !strings.Contains(rec.Body.String(), "not pulled") {
+		t.Fatalf("readyz %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+// API spans are named after the route, and the latency histogram links to the trace.
+func TestTracingAndExemplars(t *testing.T) {
+	sr := tracetest.NewSpanRecorder()
+	prev := otel.GetTracerProvider()
+	otel.SetTracerProvider(sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(sr)))
+	t.Cleanup(func() { otel.SetTracerProvider(prev) })
+
+	srv, _ := newTestServer(fakeAsker{})
+	srv.Metrics = obs.New("test")
+	h := srv.Handler()
+	post(t, h, "/v1/ask", map[string]string{"question": "what is 91?"})
+	var names []string
+	for _, s := range sr.Ended() {
+		names = append(names, s.Name())
+	}
+	if !slices.Contains(names, "POST /v1/ask") {
+		t.Fatalf("span names %v", names)
+	}
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/metrics", nil)
+	req.Header.Set("Accept", "application/openmetrics-text; version=1.0.0")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if !strings.Contains(rec.Body.String(), `# {trace_id="`) {
+		t.Fatal("no exemplar with a trace id in /metrics")
+	}
+	for _, s := range sr.Ended() {
+		if strings.HasPrefix(s.Name(), "GET /metrics") {
+			t.Fatal("scrapes must not be traced")
 		}
 	}
 }

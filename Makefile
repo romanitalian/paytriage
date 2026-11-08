@@ -10,7 +10,12 @@ export GONOPROXY :=
 export GONOSUMDB :=
 export GOFLAGS := -mod=mod
 
-.PHONY: help up down migrate ingest ask eval eval-golden eval-agent eval-retrieval serve build test test-db lint clean-room clean-room-all public-modules hooks
+# OBS=1 sends traces and logs to the local collector (make obs-up), for any target: make eval-agent OBS=1
+ifeq ($(OBS),1)
+export OTEL_EXPORTER_OTLP_ENDPOINT := http://localhost:4318
+endif
+
+.PHONY: help up down obs-up obs-down serve-obs migrate ingest ask eval eval-golden eval-agent eval-retrieval serve build test test-db lint clean-room clean-room-all public-modules hooks
 
 help:
 	@grep -E '^[a-z-]+:.*?## ' $(MAKEFILE_LIST) | awk -F':.*?## ' '{printf "  %-16s %s\n", $$1, $$2}'
@@ -18,8 +23,15 @@ help:
 up: ## start PostgreSQL + pgvector and wait until healthy
 	$(COMPOSE) up -d --wait postgres
 
-down: ## stop containers (data volume kept)
-	$(COMPOSE) down
+down: ## stop all containers, including the observability stack (data volumes kept)
+	$(COMPOSE) --profile obs down
+
+obs-up: ## start the observability stack: Grafana http://127.0.0.1:3030, Prometheus :9095, OTLP :4318
+	$(COMPOSE) --profile obs up -d --wait otel-collector tempo loki prometheus grafana
+	@echo "Grafana: http://127.0.0.1:3030  ·  run the server with: make serve-obs"
+
+obs-down: ## stop the observability stack (data volumes kept)
+	$(COMPOSE) --profile obs stop otel-collector tempo loki prometheus grafana
 
 migrate: ## apply migrations
 	PAYTRIAGE_DATABASE_URL='$(DATABASE_URL)' go run ./cmd/paytriage migrate
@@ -44,6 +56,9 @@ eval-retrieval: ## score retrieval only, no LLM calls
 
 serve: ## support workspace at http://127.0.0.1:8080
 	PAYTRIAGE_DATABASE_URL='$(DATABASE_URL)' go run ./cmd/paytriage serve
+
+serve-obs: ## support workspace with traces and logs sent to the observability stack
+	$(MAKE) serve OBS=1
 
 build: ## build the CLI into bin/
 	go build -o bin/paytriage ./cmd/paytriage

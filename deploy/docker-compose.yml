@@ -27,6 +27,74 @@ services:
     volumes:
       - ollama:/root/.ollama
 
+  # ---- Observability (make obs-up): traces → Tempo, logs → Loki, metrics → Prometheus, all in Grafana.
+  # Every port binds to 127.0.0.1. About 1 GB of RAM for the whole stack.
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.137.0
+    profiles: ["obs"]
+    command: ["--config=/etc/otelcol/config.yaml"]
+    volumes:
+      - ./obs/otel-collector.yaml:/etc/otelcol/config.yaml:ro
+    ports:
+      - "127.0.0.1:4318:4318"        # OTLP over HTTP from the app
+    depends_on: [tempo, loki]
+
+  tempo:
+    image: grafana/tempo:2.9.0
+    profiles: ["obs"]
+    user: "0"                        # writes to a fresh named volume; local development only
+    command: ["-config.file=/etc/tempo.yaml"]
+    volumes:
+      - ./obs/tempo.yaml:/etc/tempo.yaml:ro
+      - tempo:/var/tempo
+
+  loki:
+    image: grafana/loki:3.5.5
+    profiles: ["obs"]
+    user: "0"
+    command: ["-config.file=/etc/loki/config.yaml"]
+    volumes:
+      - ./obs/loki.yaml:/etc/loki/config.yaml:ro
+      - loki:/loki
+
+  prometheus:
+    image: prom/prometheus:v3.7.0
+    profiles: ["obs"]
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=7d
+      - --enable-feature=exemplar-storage
+      - --web.enable-remote-write-receiver
+    volumes:
+      - ./obs/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./obs/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - prometheus:/prometheus
+    ports:
+      - "127.0.0.1:9095:9090"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"   # the paytriage server runs on the host
+
+  grafana:
+    image: grafana/grafana:12.2.0
+    profiles: ["obs"]
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"      # local, single user, bound to 127.0.0.1
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Admin
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/provisioning/dashboards/paytriage.json
+    volumes:
+      - ./obs/grafana/provisioning:/etc/grafana/provisioning:ro
+      - grafana:/var/lib/grafana
+    ports:
+      - "127.0.0.1:3030:3000"
+    depends_on: [prometheus, tempo, loki]
+
 volumes:
   pgdata:
   ollama:
+  tempo:
+  loki:
+  prometheus:
+  grafana:

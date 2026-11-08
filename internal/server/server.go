@@ -13,6 +13,12 @@ import (
 	"strings"
 	"time"
 
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
+
+	"github.com/romanitalian/paytriage/internal/telemetry"
+
 	"github.com/romanitalian/paytriage/internal/agent"
 	"github.com/romanitalian/paytriage/internal/assist"
 	"github.com/romanitalian/paytriage/internal/fakepsp"
@@ -61,6 +67,8 @@ type Server struct {
 	Web       fs.FS        // static UI; nil = API only
 	Model     string
 	Metrics   *obs.Metrics // nil = no /metrics
+	// Ready checks dependencies for /readyz: component name → nil when healthy. nil = always ready.
+	Ready func(ctx context.Context) map[string]error
 }
 
 // Handler returns the HTTP handler: /v1/* API and the web UI at /.
@@ -74,14 +82,81 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/gaps", s.gaps)
 	mux.HandleFunc("GET /v1/quality", s.quality)
 	mux.HandleFunc("GET /v1/answers/{id}/golden", s.golden)
+	mux.HandleFunc("GET /healthz", s.healthz)
+	mux.HandleFunc("GET /readyz", s.readyz)
 	if s.Web != nil {
 		mux.Handle("GET /", http.FileServerFS(s.Web))
 	}
+	h := accessLog(mux)
 	if s.Metrics != nil {
 		mux.Handle("GET /metrics", s.Metrics.Handler())
-		return securityHeaders(s.Metrics.Middleware(mux))
+		h = s.Metrics.Middleware(h)
 	}
-	return securityHeaders(mux)
+	// Traces for the API only: static files, probes and scrapes would drown the useful spans.
+	h = otelhttp.NewHandler(h, "http", otelhttp.WithFilter(func(r *http.Request) bool {
+		return strings.HasPrefix(r.URL.Path, "/v1/")
+	}))
+	return securityHeaders(h)
+}
+
+// accessLog writes one line per API call, with the trace id when tracing is on. It names the span after
+// the route pattern, which the mux sets on the request only after routing.
+func accessLog(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		rec := &statusRecorder{ResponseWriter: w, code: http.StatusOK}
+		next.ServeHTTP(rec, r)
+		if r.Pattern != "" {
+			trace.SpanFromContext(r.Context()).SetName(r.Pattern)
+			trace.SpanFromContext(r.Context()).SetAttributes(attribute.String("http.route", r.Pattern))
+		}
+		if !strings.HasPrefix(r.URL.Path, "/v1/") {
+			return
+		}
+		level := slog.LevelInfo
+		if rec.code >= 500 {
+			level = slog.LevelError
+		}
+		slog.Log(r.Context(), level, "http", "route", r.Pattern, "code", rec.code, "ms", time.Since(start).Milliseconds())
+	})
+}
+
+type statusRecorder struct {
+	http.ResponseWriter
+	code int
+}
+
+func (r *statusRecorder) WriteHeader(code int) { r.code = code; r.ResponseWriter.WriteHeader(code) }
+
+// Flush keeps server-sent events working.
+func (r *statusRecorder) Flush() {
+	if f, ok := r.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+// healthz: the process is up (liveness).
+func (s *Server) healthz(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+// readyz: the database and the local model answer (readiness). 503 names what is missing.
+func (s *Server) readyz(w http.ResponseWriter, r *http.Request) {
+	out := map[string]string{}
+	code := http.StatusOK
+	if s.Ready != nil {
+		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+		defer cancel()
+		for name, err := range s.Ready(ctx) {
+			if err != nil {
+				out[name] = err.Error()
+				code = http.StatusServiceUnavailable
+			} else {
+				out[name] = "ok"
+			}
+		}
+	}
+	writeJSON(w, code, map[string]any{"ready": code == http.StatusOK, "checks": out})
 }
 
 func securityHeaders(next http.Handler) http.Handler {
@@ -118,12 +193,15 @@ func writeErr(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]string{"error": msg})
 }
 
-func (s *Server) fail(w http.ResponseWriter, op string, err error) {
+func (s *Server) fail(w http.ResponseWriter, r *http.Request, op string, err error) {
+	span := trace.SpanFromContext(r.Context())
+	_ = telemetry.Fail(span, err)
 	if errors.Is(err, llm.ErrUnavailable) {
+		slog.WarnContext(r.Context(), "server: local model unavailable", "op", op, "err", err)
 		writeErr(w, http.StatusServiceUnavailable, "local model unavailable: start Ollama and pull the models")
 		return
 	}
-	slog.Error("server", "op", op, "err", err)
+	slog.ErrorContext(r.Context(), "server", "op", op, "err", err)
 	writeErr(w, http.StatusInternalServerError, op+" failed")
 }
 
@@ -167,7 +245,7 @@ func (s *Server) save(ctx context.Context, kind, question, answer, topic string,
 		NotFound: notFound, LatencyMS: int(latency.Milliseconds()), Model: s.Model,
 	})
 	if err != nil {
-		slog.Error("server: save answer", "err", err)
+		slog.ErrorContext(ctx, "server: save answer", "err", err)
 		return ""
 	}
 	return id
@@ -185,7 +263,7 @@ func (s *Server) ask(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	res, err := s.Asker.Ask(r.Context(), req.Question)
 	if err != nil {
-		s.fail(w, "ask", err)
+		s.fail(w, r, "ask", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, s.answerBody(r.Context(), req.Question, res, start))
@@ -205,8 +283,12 @@ func (s *Server) answerBody(ctx context.Context, question string, res assist.Res
 	if text == "" {
 		text = llm.NotFound
 	}
-	if res.Answer.NotFound && s.Metrics != nil {
-		s.Metrics.NotFound()
+	if s.Metrics != nil {
+		if res.Answer.NotFound {
+			s.Metrics.NotFound()
+		}
+		s.Metrics.Retrieval(res.Retrieval)
+		s.Metrics.Redactions(res.Redacted)
 	}
 	id := s.save(ctx, "ask", question, text, topic, res.Answer.NotFound, time.Since(start))
 	return map[string]any{
@@ -247,7 +329,7 @@ func (s *Server) askStream(w http.ResponseWriter, r *http.Request) {
 		if errors.Is(err, llm.ErrUnavailable) {
 			msg = "local model unavailable: start Ollama and pull the models"
 		} else {
-			slog.Error("server", "op", "ask stream", "err", err)
+			slog.ErrorContext(r.Context(), "server", "op", "ask stream", "err", err)
 		}
 		event("error", map[string]string{"error": msg})
 		return
@@ -319,16 +401,20 @@ func (s *Server) diagnose(w http.ResponseWriter, r *http.Request) {
 	}
 	d, err := s.Diagnoser.Diagnose(r.Context(), req.Ticket)
 	if err != nil {
-		s.fail(w, "diagnose", err)
+		s.fail(w, r, "diagnose", err)
 		return
 	}
 	reply, changed := workflow.SafeReply(d.Structured.MerchantReply)
 	if len(changed) > 0 {
-		slog.Info("server: merchant reply sanitized", "changes", changed)
+		slog.InfoContext(r.Context(), "server: merchant reply sanitized", "changes", changed)
 	}
 	sources := make([]Source, len(d.Sources))
 	for i, src := range d.Sources {
 		sources[i] = Source{N: i + 1, DocumentID: src.DocumentID, DocType: src.DocType, Heading: src.Heading, Body: src.Body}
+	}
+	if s.Metrics != nil {
+		s.Metrics.Playbooks(d.Playbooks)
+		s.Metrics.Redactions(d.Redacted)
 	}
 	steps := make([]map[string]any, len(d.Steps))
 	for i, st := range d.Steps {
@@ -368,7 +454,7 @@ func (s *Server) incidentUpdate(w http.ResponseWriter, r *http.Request) {
 	facts := redact.New().Redact(req.Facts)
 	draft, err := s.Incident(r.Context(), facts, req.Severity)
 	if err != nil {
-		s.fail(w, "incident update", err)
+		s.fail(w, r, "incident update", err)
 		return
 	}
 	var similar []Source
@@ -407,7 +493,7 @@ func (s *Server) feedback(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, store.ErrUnknownAnswer):
 		writeErr(w, http.StatusNotFound, "unknown answer id")
 	case err != nil:
-		s.fail(w, "feedback", err)
+		s.fail(w, r, "feedback", err)
 	default:
 		if s.Metrics != nil {
 			s.Metrics.Feedback(*req.Helpful)
@@ -427,7 +513,7 @@ func days(r *http.Request) int {
 func (s *Server) gaps(w http.ResponseWriter, r *http.Request) {
 	g, err := s.Answers.Gaps(r.Context(), days(r))
 	if err != nil {
-		s.fail(w, "gaps", err)
+		s.fail(w, r, "gaps", err)
 		return
 	}
 	if g == nil {
@@ -439,7 +525,7 @@ func (s *Server) gaps(w http.ResponseWriter, r *http.Request) {
 func (s *Server) quality(w http.ResponseWriter, r *http.Request) {
 	q, err := s.Answers.Quality(r.Context(), days(r))
 	if err != nil {
-		s.fail(w, "quality", err)
+		s.fail(w, r, "quality", err)
 		return
 	}
 	if q == nil {
@@ -456,7 +542,7 @@ func (s *Server) golden(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		s.fail(w, "golden", err)
+		s.fail(w, r, "golden", err)
 		return
 	}
 	q, _ := json.Marshal(a.Question) // a JSON string is a valid YAML scalar

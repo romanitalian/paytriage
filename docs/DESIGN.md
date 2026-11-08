@@ -111,7 +111,8 @@ Everything runs locally with `docker compose` (PostgreSQL + pgvector, optional O
 | `internal/agent` | Tool definitions (strict JSON schemas) and the tool loop |
 | `internal/fakepsp` | Synthetic PSP: payment generator, event history, logs, incident scenarios |
 | `internal/eval` | Golden set loader, metrics, LLM judge, report (Markdown + JSON) |
-| `internal/obs` | OpenTelemetry traces, Prometheus metrics, structured logs (`slog`) |
+| `internal/telemetry` | OpenTelemetry traces and logs (OTLP), the shared tracer, `slog` with trace ids |
+| `internal/obs` | Prometheus metrics with trace-id exemplars |
 | `internal/server` | HTTP API from `openapi/paytriage.yaml`, SSE streaming, feedback and answer log |
 | `internal/workflow` | Support workflows: diagnosis → reply draft, incident update draft, gap grouping |
 | `web/` | Web UI: one HTML page, plain JS and CSS, embedded in the binary |
@@ -244,10 +245,42 @@ All tools are read-only and served by `fakepsp`.
 
 ### 4.8 Observability
 
-- OpenTelemetry spans: `redact`, `retrieve.fulltext`, `retrieve.vector`, `rerank`, `llm.call`, `tool.<name>`.
-- Prometheus metrics: request latency (p50/p95), tokens by type, tokens per second, model load time,
-  tool calls per question, invalid citation markers, "don't know" rate.
-- Every answer carries a trace id; `paytriage ask --explain` prints retrieved chunks and scores.
+Three signals, linked to each other, all local (`make obs-up`, then `make serve-obs`):
+
+| Signal | Code | Store | What it answers |
+|---|---|---|---|
+| Traces | `internal/telemetry` (OpenTelemetry, OTLP/HTTP) | Tempo | Where did the 50 s of this diagnosis go? |
+| Logs | `slog` → stderr and OTLP, with `trace_id` | Loki | What happened around this request? |
+| Metrics | `internal/obs` (Prometheus pull) | Prometheus | Is it healthy, how fast, how good, over time? |
+
+**Spans.** `POST /v1/…` (named after the route) → `assist.ask` or `agent.diagnose` →
+`retrieve` (`retrieve.vector`, `retrieve.fulltext`, `retrieve.fuse`), `llm.chat`, `agent.evidence`
+(one event per auto-fetched tool and the matched playbooks), `agent.tool`, `agent.structure`; evals add
+`eval.run`, `eval.case`, `judge.grade`, `judge.root_cause`. `llm.chat` follows the GenAI conventions
+(`gen_ai.request.model`, `gen_ai.usage.input_tokens` / `output_tokens`) plus load time, prompt-reading time
+and tokens/s. Tempo turns spans into per-step latency metrics (`traces_spanmetrics_*`) for the dashboard.
+
+**Privacy rule.** Spans and logs carry sizes, counts, ids of synthetic objects, model names and timings,
+never question, ticket, answer or document text, and never card data. `internal/telemetry/privacy_test.go`
+runs a question and a diagnosis with a card number and text markers and fails if any span exports them.
+
+**Metrics.** Requests and latency by route (with trace-id exemplars, so a slow point opens its trace),
+tokens by kind, tokens/s, model load time, prompt-reading time, model calls, tool calls (auto vs model),
+playbooks matched, retrieval time, redactions by kind, not-in-KB answers, ratings, build info, Go runtime.
+
+**Probes.** `/healthz` (process up) and `/readyz` (database ping and the model pulled in Ollama; 503 names
+what is missing).
+
+**Alerts** (`deploy/obs/alerts.yml`, evaluated by Prometheus): server down, model unavailable, server
+errors over 5%, p95 diagnosis over 2 min, generation under 5 tokens/s, over 30% "not in KB" in a day,
+over 40% unhelpful ratings in a day. No Alertmanager: a laptop tool has nowhere to page; firing alerts show
+on the dashboard.
+
+**Off by default.** Without `OTEL_EXPORTER_OTLP_ENDPOINT` the tracer is a no-op and logs go to stderr only.
+
+What the first traces showed: in a diagnosis, the model spends most of `llm.chat` reading the evidence prompt,
+not generating. Measured on `pay_3Ds023a`: a 39.4 s call, of which 29.7 s reading 6,410 prompt tokens and
+about 9.5 s generating 198 tokens at 21 tokens/s. A tighter evidence bundle is the next latency lever.
 
 ### 4.9 Support workspace (API + web UI)
 

@@ -1,5 +1,6 @@
-// Package obs holds observability: Prometheus metrics for the HTTP API, the local model and the agent
-// (DESIGN §4.8). Traces (OpenTelemetry) are a later step.
+// Package obs holds the Prometheus metrics for the HTTP API, the local model and the agent (DESIGN §4.8).
+// Traces and logs are in package telemetry; HTTP latency carries the trace id as an exemplar, so a slow
+// bucket in Grafana opens the trace behind it.
 package obs
 
 import (
@@ -11,7 +12,10 @@ import (
 	"github.com/prometheus/client_golang/prometheus/collectors"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/romanitalian/paytriage/internal/llm"
+	"github.com/romanitalian/paytriage/internal/redact"
 )
 
 // Metrics is one registry with the paytriage collectors.
@@ -23,14 +27,19 @@ type Metrics struct {
 	tokens       *prometheus.CounterVec
 	tokensPerSec *prometheus.HistogramVec
 	modelLoad    *prometheus.HistogramVec
+	promptTime   *prometheus.HistogramVec
 	modelCalls   *prometheus.CounterVec
 	toolCalls    *prometheus.CounterVec
 	notFound     prometheus.Counter
 	feedback     *prometheus.CounterVec
+	retrieval    prometheus.Histogram
+	redactions   *prometheus.CounterVec
+	playbooks    *prometheus.CounterVec
 }
 
 // New registers the collectors (plus Go runtime and process metrics) on a fresh registry.
-func New() *Metrics {
+// version labels paytriage_build_info.
+func New(version string) *Metrics {
 	m := &Metrics{
 		Registry: prometheus.NewRegistry(),
 		requests: prometheus.NewCounterVec(prometheus.CounterOpts{
@@ -46,6 +55,9 @@ func New() *Metrics {
 		modelLoad: prometheus.NewHistogramVec(prometheus.HistogramOpts{
 			Name: "paytriage_llm_model_load_seconds", Help: "Time Ollama spent loading the model (cold starts).",
 			Buckets: []float64{0.01, 0.1, 0.5, 1, 2, 5, 10, 20}}, []string{"model"}),
+		promptTime: prometheus.NewHistogramVec(prometheus.HistogramOpts{
+			Name: "paytriage_llm_prompt_seconds", Help: "Time the model spent reading the prompt before generating (long evidence prompts dominate).",
+			Buckets: []float64{0.1, 0.5, 1, 2, 5, 10, 20, 30, 60}}, []string{"model"}),
 		modelCalls: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "paytriage_llm_calls_total", Help: "Calls to the local model."}, []string{"model"}),
 		toolCalls: prometheus.NewCounterVec(prometheus.CounterOpts{
@@ -54,16 +66,48 @@ func New() *Metrics {
 			Name: "paytriage_answers_not_found_total", Help: `Answers that said "not in the knowledge base".`}),
 		feedback: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "paytriage_feedback_total", Help: "Answer ratings."}, []string{"helpful"}),
+		retrieval: prometheus.NewHistogram(prometheus.HistogramOpts{
+			Name: "paytriage_retrieval_duration_seconds", Help: "Knowledge-base retrieval time per question (embedding + search + fusion).",
+			Buckets: []float64{0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5}}),
+		redactions: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "paytriage_redactions_total", Help: "Values replaced by tokens before the model saw them, by kind."}, []string{"kind"}),
+		playbooks: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "paytriage_agent_playbooks_total", Help: "Symptom playbooks that matched a diagnosis."}, []string{"playbook"}),
 	}
-	m.Registry.MustRegister(m.requests, m.duration, m.tokens, m.tokensPerSec, m.modelLoad, m.modelCalls,
-		m.toolCalls, m.notFound, m.feedback,
+	build := prometheus.NewGaugeVec(prometheus.GaugeOpts{
+		Name: "paytriage_build_info", Help: "Always 1; labels carry the build."}, []string{"version"})
+	build.WithLabelValues(version).Set(1)
+	m.Registry.MustRegister(m.requests, m.duration, m.tokens, m.tokensPerSec, m.modelLoad, m.promptTime, m.modelCalls,
+		m.toolCalls, m.notFound, m.feedback, m.retrieval, m.redactions, m.playbooks, build,
 		collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	return m
 }
 
+// Retrieval records one retrieval.
+func (m *Metrics) Retrieval(d time.Duration) {
+	if d > 0 {
+		m.retrieval.Observe(d.Seconds())
+	}
+}
+
+// Redactions adds a request's redaction counts.
+func (m *Metrics) Redactions(counts map[redact.Kind]int) {
+	for k, n := range counts {
+		m.redactions.WithLabelValues(string(k)).Add(float64(n))
+	}
+}
+
+// Playbooks records the playbooks that matched one diagnosis.
+func (m *Metrics) Playbooks(names []string) {
+	for _, n := range names {
+		m.playbooks.WithLabelValues(n).Inc()
+	}
+}
+
 // Handler serves /metrics.
 func (m *Metrics) Handler() http.Handler {
-	return promhttp.HandlerFor(m.Registry, promhttp.HandlerOpts{})
+	// OpenMetrics is what carries exemplars to Prometheus.
+	return promhttp.HandlerFor(m.Registry, promhttp.HandlerOpts{EnableOpenMetrics: true})
 }
 
 // ObserveModel records one model call (wire it to llm.Client.OnUsage).
@@ -75,6 +119,7 @@ func (m *Metrics) ObserveModel(model string, u llm.Usage) {
 		m.tokensPerSec.WithLabelValues(model).Observe(u.TokensPerSecond)
 	}
 	m.modelLoad.WithLabelValues(model).Observe(u.LoadTime.Seconds())
+	m.promptTime.WithLabelValues(model).Observe(u.PromptTime.Seconds())
 }
 
 // ToolCall records one agent tool call.
@@ -115,6 +160,13 @@ func (m *Metrics) Middleware(next http.Handler) http.Handler {
 			route = "other"
 		}
 		m.requests.WithLabelValues(route, strconv.Itoa(rec.code)).Inc()
-		m.duration.WithLabelValues(route).Observe(time.Since(start).Seconds())
+		obs := m.duration.WithLabelValues(route)
+		if sc := trace.SpanContextFromContext(r.Context()); sc.IsSampled() {
+			if eo, ok := obs.(prometheus.ExemplarObserver); ok {
+				eo.ObserveWithExemplar(time.Since(start).Seconds(), prometheus.Labels{"trace_id": sc.TraceID().String()})
+				return
+			}
+		}
+		obs.Observe(time.Since(start).Seconds())
 	})
 }

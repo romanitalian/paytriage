@@ -11,6 +11,10 @@ import (
 	"fmt"
 	"strings"
 
+	"go.opentelemetry.io/otel/attribute"
+
+	"github.com/romanitalian/paytriage/internal/telemetry"
+
 	"github.com/romanitalian/paytriage/internal/llm"
 )
 
@@ -163,7 +167,9 @@ func Prompt(in Input) (string, []Claim) {
 }
 
 // Grade asks the judge model for a verdict.
-func (j *Judge) Grade(ctx context.Context, in Input) (Grade, error) {
+func (j *Judge) Grade(ctx context.Context, in Input) (g Grade, err error) {
+	ctx, span := telemetry.Start(ctx, "judge.grade", attribute.Int("judge.facts", len(in.KeyFacts)))
+	defer func() { _ = telemetry.Fail(span, err); span.End() }()
 	prompt, claims := Prompt(in)
 	var raw struct {
 		Facts []struct {
@@ -191,7 +197,7 @@ func (j *Judge) Grade(ctx context.Context, in Input) (Grade, error) {
 		prompt += fmt.Sprintf("\n\nYour previous reply had %d facts and %d claims. It must have exactly %d facts and %d claims.",
 			len(raw.Facts), len(raw.Claims), len(in.KeyFacts), len(claims))
 	}
-	g := Grade{Notes: raw.Notes, Claims: claims}
+	g = Grade{Notes: raw.Notes, Claims: claims}
 	for _, f := range raw.Facts {
 		g.FactsPresent = append(g.FactsPresent, f.Present)
 	}
@@ -225,7 +231,13 @@ var rootCauseSchema = map[string]any{
 }
 
 // GradeRootCause decides whether a diagnosis names the expected root cause.
-func (j *Judge) GradeRootCause(ctx context.Context, expected, diagnosis string) (bool, string, error) {
+func (j *Judge) GradeRootCause(ctx context.Context, expected, diagnosis string) (ok bool, reason string, err error) {
+	ctx, span := telemetry.Start(ctx, "judge.root_cause")
+	defer func() {
+		span.SetAttributes(attribute.Bool("judge.same_cause", ok))
+		_ = telemetry.Fail(span, err)
+		span.End()
+	}()
 	var out struct {
 		ExpectedParty  string `json:"expected_party"`
 		DiagnosisParty string `json:"diagnosis_party"`

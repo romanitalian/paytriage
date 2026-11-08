@@ -10,8 +10,10 @@ import (
 	"os/signal"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/romanitalian/paytriage/internal/store"
+	"github.com/romanitalian/paytriage/internal/telemetry"
 	"github.com/romanitalian/paytriage/migrations"
 )
 
@@ -60,6 +62,7 @@ env:
   PAYTRIAGE_DATABASE_URL   default ` + defaultDatabaseURL + `
   OLLAMA_HOST              default http://localhost:11434 (embeddings and answers; everything runs locally)
   PAYTRIAGE_LOG=debug      verbose logs
+  OTEL_EXPORTER_OTLP_ENDPOINT  e.g. http://localhost:4318: send traces and logs (off when unset; see make obs-up)
 `
 
 func main() {
@@ -67,12 +70,20 @@ func main() {
 	if os.Getenv("PAYTRIAGE_LOG") == "debug" {
 		level = slog.LevelDebug
 	}
-	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level})))
-
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-
-	if err := run(ctx, os.Args[1:]); err != nil {
+	shutdown, err := telemetry.Setup(ctx, level)
+	if err != nil {
+		slog.Error("paytriage: telemetry", "err", err)
+		os.Exit(1)
+	}
+	err = run(ctx, os.Args[1:])
+	stop()
+	flush, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	if ferr := shutdown(flush); ferr != nil {
+		slog.Warn("paytriage: telemetry flush", "err", ferr)
+	}
+	cancel()
+	if err != nil {
 		slog.Error("paytriage", "err", err)
 		os.Exit(1)
 	}

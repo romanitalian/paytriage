@@ -11,6 +11,10 @@ import (
 	"slices"
 	"strings"
 
+	"go.opentelemetry.io/otel/attribute"
+
+	"github.com/romanitalian/paytriage/internal/telemetry"
+
 	"go.yaml.in/yaml/v3"
 
 	"github.com/romanitalian/paytriage/internal/agent"
@@ -161,23 +165,44 @@ type AgentGrader interface {
 func Run(ctx context.Context, a *assist.Assistant, cases []Case, k int, g Grader, diag ...Diagnoser) ([]CaseResult, Summary, error) {
 	retrieveOnly := a.LLM == nil
 	results := make([]CaseResult, 0, len(cases))
+	ctx, run := telemetry.Start(ctx, "eval.run", attribute.Int("eval.cases", len(cases)), attribute.Bool("eval.retrieve_only", retrieveOnly))
+	defer run.End()
 	for _, c := range cases {
+		r, stop, err := runCase(ctx, a, c, retrieveOnly, g, diag...)
+		if stop {
+			return results, Summarize(results, k, retrieveOnly), telemetry.Fail(run, err)
+		}
+		results = append(results, r)
+	}
+	return results, Summarize(results, k, retrieveOnly), nil
+}
+
+// runCase runs one case in its own span; stop means the run cannot continue (model gone, cancelled).
+func runCase(ctx context.Context, a *assist.Assistant, c Case, retrieveOnly bool, g Grader, diag ...Diagnoser) (r CaseResult, stop bool, err error) {
+	ctx, span := telemetry.Start(ctx, "eval.case", attribute.String("eval.case_id", c.ID), attribute.String("eval.category", c.Category))
+	defer func() {
+		span.SetAttributes(attribute.Bool("eval.pass", r.Pass), attribute.Bool("eval.agent", r.Agent))
+		if stop {
+			_ = telemetry.Fail(span, err)
+		}
+		span.End()
+	}()
+	{
 		if len(diag) > 0 && diag[0] != nil && !retrieveOnly && agent.NeedsAgent(c.Question) {
 			r, err := runAgent(ctx, diag[0], c, g)
 			if errors.Is(err, llm.ErrUnavailable) || ctx.Err() != nil {
-				return results, Summarize(results, k, retrieveOnly), errors.Join(err, ctx.Err())
+				return r, true, errors.Join(err, ctx.Err())
 			}
-			results = append(results, r)
-			continue
+			return r, false, nil
 		}
 		r, res, err := runOne(ctx, a, c, retrieveOnly)
 		if errors.Is(err, llm.ErrUnavailable) || ctx.Err() != nil {
-			return results, Summarize(results, k, retrieveOnly), errors.Join(err, ctx.Err())
+			return r, true, errors.Join(err, ctx.Err())
 		}
 		if g != nil && err == nil && !retrieveOnly && c.Answerable() && !r.NotFound {
 			fr, sup, n, notes, gerr := g.Grade(ctx, c, res)
 			if errors.Is(gerr, llm.ErrUnavailable) {
-				return results, Summarize(results, k, retrieveOnly), gerr
+				return r, true, gerr
 			}
 			if gerr != nil {
 				r.JudgeError = gerr.Error()
@@ -187,9 +212,8 @@ func Run(ctx context.Context, a *assist.Assistant, cases []Case, k int, g Grader
 		} else if g != nil && !retrieveOnly && c.Answerable() && r.NotFound {
 			r.Judged = true // a false "not in the KB" states none of the facts
 		}
-		results = append(results, r)
+		return r, false, nil
 	}
-	return results, Summarize(results, k, retrieveOnly), nil
 }
 
 func runAgent(ctx context.Context, diag Diagnoser, c Case, g Grader) (CaseResult, error) {
