@@ -196,7 +196,7 @@ internal/
   obs/              Prometheus metrics
 web/                support workspace UI (plain JavaScript)
 corpus/             knowledge base: runbooks, postmortems, reference, API docs
-eval/               golden, agent and injection sets; reports/
+eval/               golden, agent and injection sets (run reports go to eval/reports/, not committed)
 openapi/            API contract
 migrations/         SQL schema
 docs/               DESIGN.md (architecture), PLAN.md (milestones and every result), WORLD.md (ground truth)
