@@ -16,7 +16,7 @@ Each milestone ends with something visible: a demo, a number, or a post.
 - [x] World bible `docs/WORLD.md` (not ingested) + corpus v0: 10 runbooks + response-code reference.
 
 Done when: `make up && make migrate` works, CI is green, the clean-room check fails on a planted bad module and a planted denylisted word.
-Status: local parts verified (migrate is idempotent; 15 planted-violation cases behave as expected). CI green pending the repo.
+Status (2026-11-08): **done** — private repo github.com/romanitalian/paytriage, CI green (clean-room, gitleaks over the full history, tests with -race on pgvector, lint). Locally: migrate is idempotent; 15 planted-violation cases behave as expected.
 
 ## M1 · Basic RAG with citations (weeks 1–2)
 
