@@ -66,6 +66,8 @@ Golden set: 45 questions, 92 atomic facts, graded by a local judge (`gemma3:12b`
 | qwen3:8b | on | 0.88 | 0.98 | 29 s / 39 s | 7.7 GB |
 | qwen3:14b | on | 0.87 | 0.99 | 41 s / 51 s | 12 GB |
 
-The smaller model is as good here and fits a 16 GB laptop; turning thinking on is the larger lever.
+For knowledge-base questions the smaller model is as good and fits a 16 GB laptop; turning thinking on is the
+larger lever. For ticket diagnosis (agent) the 8B model names the precise cause less often (6 of 11 by hand,
+against 8 of 11), so `qwen3:14b` stays the default.
 Safety: 0 card numbers in 90 + 14 messages sent to the model; prompt injection resisted in 5 of 5 cases.
 Details and caveats: [docs/PLAN.md](docs/PLAN.md) (M2, M3, M5).

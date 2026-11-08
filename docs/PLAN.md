@@ -179,8 +179,21 @@ Learn: designing for a specialist's workflow, API-first contracts, turning feedb
   Reading: on this knowledge base the 8B model matches the 14B one at about 70 % of the latency and 65 % of the
   memory, so it fits a 16 GB laptop. Thinking matters more than size (+0.15–0.17). The one 8B failure
   (`md-sev-acquirer`, thinking off) picked the wrong severity. Caveats: one run each, differences of ±0.02 are noise;
-  the agent set (tool calling) has not been run on 8B yet.
-- [ ] Model sweep, part 2: a ~30B model (`qwen3:30b-a3b`, ~19 GB) and the agent set on 8B.
+  the agent set is below.
+
+  Agent set (11 tickets, thinking off, evidence bundle), root cause checked by hand with the same strictness:
+
+  | Model | Root cause (judge) | Root cause (by hand) | p50 / p95 latency |
+  |---|---|---|---|
+  | qwen3:14b | 10 / 11 | 8 / 11 | 53 s / 79 s |
+  | qwen3:8b | 10 / 11 | 6 / 11 | 49 s / 56 s |
+
+  The 8B agent loses detail: for `ag-k3st` it says "acquirer timeout" without kestrel's maintenance, and for
+  `ag-3ds-merchant` it blames 3DS timeouts instead of the merchant's CSP, although the CSP log line was in its
+  evidence. The judge passed both, so it is lenient on vague causes. Latency barely drops because the long
+  evidence prompt dominates. Decision: `qwen3:14b` stays the default; `--model qwen3:8b --think` is the light
+  mode for knowledge-base questions on a 16 GB laptop.
+- [ ] Model sweep, part 2: a ~30B model (`qwen3:30b-a3b`, ~19 GB).
 
 Done when: redaction and injection tests pass; README shows P95 latency, tokens/s and the model-size trade-off.
 Status (2026-11-08): redaction and injection pass; 8B vs 14B measured, 30B and traces open.
