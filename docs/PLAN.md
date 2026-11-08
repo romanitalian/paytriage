@@ -104,12 +104,13 @@ Learn: why measured quality beats demos; RRF; judge bias and spot-checking by ha
 
 Done when: the assistant correctly explains at least 4 of 5 scenarios, citing both a runbook and tool data.
 Status (2026-11-07, qwen3:14b, judge gemma3:12b): **met** — scenarios 1, 2 and 4 fully, 3 on one of its two questions;
-scenario 5 only by a hedged guess.
+scenario 5 only by a hedged guess. After run 3 (playbooks): all five scenarios, 11 of 11 by hand.
 
 | Run | Root cause (judge) | Root cause (hand, strict) | Model tool calls / case | p50 latency |
 |---|---|---|---|---|
 | 1: model fetches everything | 0.82 | 7/11 | 4.4 | 70 s |
 | 2: evidence bundle by code | 0.91 | 8/11 | 0.0 | 53 s |
+| 3: + symptom playbooks (2026-11-08) | 1.00 | **11/11** | 0.0 | 66 s |
 
 What the runs taught:
 - Run 1 missed the decisive clues because the model did not read the payment's and merchant's logs (CSP violations,
@@ -117,7 +118,14 @@ What the runs taught:
 - With the bundle, the model made **no** tool calls at all: for single-payment questions a fixed pipeline plus
   one model call is enough. The agent's loop earns its cost only when the cause sits outside the payment
   (scenario 5: card-updater logs are not tied to any merchant, and the model guessed instead of checking).
-  Next step: symptom playbooks (e.g. recurring + 54 → card-updater logs) fetched the same way.
+  Run 3 added symptom playbooks (`internal/agent/playbooks.go`): five runbook-style rules matched by code on
+  the fetched facts (recurring + 54, code 91, duplicate order, abandoned 3DS, webhooks). Each one fetches the data
+  that confirms or rules out the usual cause (card-updater runs, provider status and status-poller lines,
+  payments with the same order_ref, CSP violations and the 3DS provider change, webhook-dispatcher lines) and
+  adds a short hint. Scenario 5 is now proven from the logs (expired client certificate) instead of guessed, and
+  `ag-dup-pair` names the retry without an Idempotency-Key. Cost: a longer prompt, +13 s p50.
+  Caveat: the rules were written knowing these failure modes, so 11/11 overstates how the agent does on a symptom
+  without a playbook; the control case (code 51) matches none and stays an ordinary issuer decline.
 - The judge is lenient on hedged answers ("card-updater may have failed") and was too lenient in run 1
   (accepted "3DS provider at fault"); it now names the failing party first. Hand checks stay part of every run.
 - One hallucination: in `ag-dup-pair` the model said the two payments used different cards although the

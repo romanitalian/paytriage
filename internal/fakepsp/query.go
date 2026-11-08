@@ -183,3 +183,20 @@ func (p *PSP) SearchLogs(q LogQuery) []LogLine {
 }
 
 func round3(x float64) float64 { return float64(int(x*1000+0.5)) / 1000 }
+
+// PaymentsByOrder returns a merchant's payments for one order reference, oldest first (at most 10).
+func (p *PSP) PaymentsByOrder(merchantID, orderRef string) []Payment {
+	if orderRef == "" {
+		return nil
+	}
+	var out []Payment
+	for _, x := range p.ordered {
+		if x.MerchantID == merchantID && x.OrderRef == orderRef {
+			out = append(out, *x)
+			if len(out) == 10 {
+				break
+			}
+		}
+	}
+	return out
+}

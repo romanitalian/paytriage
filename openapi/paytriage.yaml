@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: paytriage
-  version: 0.5.0
+  version: 0.6.0
   description: |
     Support workspace API (DESIGN §4.9). Local only: the server binds to localhost and has no accounts in v1.
     Read-only towards payments: nothing here sends, refunds or changes configuration.
@@ -200,6 +200,7 @@ components:
         sources: { type: array, items: { $ref: "#/components/schemas/Source" } }
         cited: { type: array, items: { type: integer } }
         steps: { type: array, items: { $ref: "#/components/schemas/Step" } }
+        playbooks: { type: array, items: { type: string }, description: "Symptom rules that matched; their data is in steps (auto)" }
         timeline:
           type: array
           items:

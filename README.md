@@ -15,7 +15,7 @@ shortens that part of MTTR: one question, a grounded answer, sources attached.
 
 - **Hybrid RAG**: PostgreSQL full-text + pgvector, Reciprocal Rank Fusion, optional rerank.
 - **Citations**: every claim links to the runbook or postmortem it came from; "don't know" when the docs are silent.
-- **Agent with read-only tools**: payment lookup, event history, provider status, logs.
+- **Agent with read-only tools**: payment lookup, event history, provider status, logs; symptom playbooks fetch the decisive data in code (11 of 11 root causes by hand on the agent set).
 - **Payment-grade data handling**: card numbers and PII are redacted before anything reaches the LLM.
 - **Measured quality**: an eval suite (retrieval recall, citation precision, root-cause accuracy) in CI.
 - **Production concerns**: traces, latency, tokens per second.

@@ -169,6 +169,7 @@ $("#ticket-form").addEventListener("submit", (ev) => {
     renderSources($("#t-sources"), d.sources, d.cited);
     renderCited($("#t-text"), d.text, $("#t-sources"));
     $("#t-steps").replaceChildren(...(d.steps || []).map((s) => el("li", `${s.auto ? "[auto] " : ""}${s.tool} ${s.args}${s.error ? " — error: " + s.error : ""}`)));
+    $("#t-playbooks").textContent = d.playbooks && d.playbooks.length ? "Playbooks applied: " + d.playbooks.join(", ") : "No playbook matched.";
     $("#t-reply").value = d.merchant_reply || "";
     renderFeedback("ticket", d.id);
   });

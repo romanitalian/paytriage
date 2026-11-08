@@ -347,7 +347,7 @@ func (s *Server) diagnose(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"id": id, "text": d.Text, "root_cause": d.Structured.RootCause, "evidence": d.Structured.Evidence,
 		"actions": d.Structured.Actions, "merchant_reply": reply, "sources": sources,
-		"cited": plusOne(d.Answer.CitedSources()), "steps": steps, "timeline": s.timeline(req.Ticket),
+		"cited": plusOne(d.Answer.CitedSources()), "steps": steps, "playbooks": d.Playbooks, "timeline": s.timeline(req.Ticket),
 		"latency_ms": d.Latency.Milliseconds(),
 	})
 }
