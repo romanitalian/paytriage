@@ -315,12 +315,64 @@ function replyCard(m, question) {
     card.append(row);
   }
   if (p.shortened) card.append(note("Older messages are shortened in the assistant's context; the case facts are kept."));
+  if (m.correctable) card.append(correctionBox(m));
   if (m.answer_id) {
     const fb = el("div", null, "feedback");
     renderFeedback(fb, m.answer_id);
     card.append(fb);
   }
   return card;
+}
+
+// correctionBox shows the specialist's correction of a reply, or a button to write one.
+function correctionBox(m) {
+  const box = el("div", null, "correction");
+  const base = path(chat.id, `/messages/${m.seq}`);
+  const id = chat.id;
+  const view = () => {
+    box.replaceChildren();
+    if (!m.correction) {
+      box.append(button("Correct this answer", "ghost", edit));
+      return;
+    }
+    box.append(el("span", "Your correction", "who"), el("div", m.correction, "answer"), note("Used in this conversation only, from the next message on."));
+    const row = el("div", null, "row");
+    const link = (text, as) => {
+      const a = el("a", text);
+      a.href = `${base}/export?as=${as}`;
+      return a;
+    };
+    row.append(button("Change", "ghost", edit), button("Remove", "ghost", () => save("")), link("Export as eval case", "eval"), link("Export as document draft", "document"));
+    box.append(row);
+  };
+  const edit = () => {
+    const area = el("textarea");
+    area.rows = 3;
+    area.maxLength = 800;
+    area.value = m.correction || "";
+    area.placeholder = "What is right? For example: the bank confirmed that the card was reported lost.";
+    area.setAttribute("aria-label", "Correction");
+    const row = el("div", null, "row");
+    row.append(button("Save correction", "", () => area.value.trim() && save(area.value.trim())), button("Cancel", "ghost", view), el("span", "", "status"));
+    box.replaceChildren(area, row);
+    area.focus();
+  };
+  const save = async (text) => {
+    try {
+      await api(text ? "PUT" : "DELETE", `${base}/correction`, text ? { text } : undefined);
+      // Read it back: the server stores it redacted.
+      const s = await api("GET", path(id));
+      const fresh = s.messages.find((x) => x.seq === m.seq);
+      m.correction = fresh ? fresh.correction : "";
+      view();
+    } catch (e) {
+      const status = box.querySelector(".status") || box.appendChild(el("span", "", "status"));
+      status.className = "status err";
+      status.textContent = e.message;
+    }
+  };
+  view();
+  return box;
 }
 
 function fold(title, content) {

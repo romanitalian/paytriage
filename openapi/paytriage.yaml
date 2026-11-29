@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: paytriage
-  version: 0.8.0
+  version: 0.9.0
   description: |
     Support workspace API (DESIGN §4.9). Local only: the server binds to localhost and has no accounts in v1.
     Read-only towards payments: nothing here sends, refunds or changes configuration.
@@ -209,6 +209,49 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "404": { description: Unknown session id }
         "409": { description: The session is answering another message }
+  /v1/sessions/{id}/messages/{seq}/correction:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+      - { name: seq, in: path, required: true, schema: { type: integer } }
+    put:
+      summary: Correct a reply, or change its correction
+      description: Used from the next message of this session on, and in no other session. At most five per session.
+      operationId: setCorrection
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [text], properties: { text: { type: string, minLength: 1, maxLength: 800 } } }
+      responses:
+        "204": { description: Stored redacted }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { description: Unknown session, or not a reply that can be corrected }
+        "409": { description: The session is answering a message }
+    delete:
+      summary: Remove the correction of a reply
+      operationId: removeCorrection
+      responses:
+        "204": { description: Removed }
+        "404": { description: Unknown session, or not a reply that can be corrected }
+        "409": { description: The session is answering a message }
+  /v1/sessions/{id}/messages/{seq}/export:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+      - { name: seq, in: path, required: true, schema: { type: integer } }
+      - { name: as, in: query, schema: { type: string, enum: [eval, document], default: eval } }
+    get:
+      summary: A corrected reply as an eval case (YAML) or a document draft (Markdown), for a person to review
+      operationId: exportCorrection
+      responses:
+        "200":
+          description: The draft; the knowledge base is not changed
+          content:
+            text/yaml:
+              schema: { type: string }
+            text/markdown:
+              schema: { type: string }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { description: Unknown session, or the reply has no correction }
   /healthz:
     get:
       summary: "Liveness: the process is up"
@@ -375,6 +418,8 @@ components:
         status: { type: string, enum: [complete, stopped, failed] }
         answer_id: { type: string, description: "For ratings and export" }
         created_at: { type: string, format: date-time }
+        correctable: { type: boolean }
+        correction: { type: string, description: "The specialist's, used in this session only" }
         payload:
           type: object
           description: Present on replies

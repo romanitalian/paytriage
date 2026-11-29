@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -41,6 +42,9 @@ func (s *Server) sessionRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PATCH /v1/sessions/{id}", s.renameSession)
 	mux.HandleFunc("DELETE /v1/sessions/{id}", s.deleteSession)
 	mux.HandleFunc("POST /v1/sessions/{id}/messages", s.sendMessage)
+	mux.HandleFunc("PUT /v1/sessions/{id}/messages/{seq}/correction", s.setCorrection)
+	mux.HandleFunc("DELETE /v1/sessions/{id}/messages/{seq}/correction", s.removeCorrection)
+	mux.HandleFunc("GET /v1/sessions/{id}/messages/{seq}/export", s.exportCorrection)
 }
 
 func sessionBody(x store.Session) map[string]any {
@@ -52,6 +56,10 @@ func (s *Server) chatFail(w http.ResponseWriter, r *http.Request, op string, err
 	switch {
 	case errors.Is(err, store.ErrUnknownSession):
 		writeErr(w, http.StatusNotFound, "unknown session id")
+	case errors.Is(err, store.ErrNotCorrectable), errors.Is(err, chat.ErrNotCorrected):
+		writeErr(w, http.StatusNotFound, "unknown reply, or it has no correction or cannot have one")
+	case errors.Is(err, store.ErrTooManyCorrections):
+		writeErr(w, http.StatusBadRequest, fmt.Sprintf("a conversation holds at most %d corrections; change or remove one", store.MaxCorrections))
 	case errors.Is(err, chat.ErrBusy):
 		writeErr(w, http.StatusConflict, "the session is answering another message")
 	case errors.Is(err, store.ErrUnredacted), errors.Is(err, assist.ErrPANLeak):
@@ -191,6 +199,66 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 		slog.ErrorContext(r.Context(), "server", "op", "chat", "err", err)
 		event("error", map[string]string{"error": text})
 	}
+}
+
+// correct sets the correction of one reply while no turn is running. Empty text removes it.
+func (s *Server) correct(w http.ResponseWriter, r *http.Request, text string) {
+	id := r.PathValue("id")
+	seq, err := strconv.Atoi(r.PathValue("seq"))
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "unknown reply")
+		return
+	}
+	if err := s.Chat.WithIdle(id, func() error { return s.Chat.Correct(r.Context(), id, seq, text) }); err != nil {
+		s.chatFail(w, r, "correction", err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) setCorrection(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Text string `json:"text"`
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	text := strings.TrimSpace(req.Text)
+	if n := len([]rune(text)); n < 1 || n > chat.CorrectionLimit {
+		writeErr(w, http.StatusBadRequest, fmt.Sprintf("text must be 1–%d characters", chat.CorrectionLimit))
+		return
+	}
+	s.correct(w, r, text)
+}
+
+func (s *Server) removeCorrection(w http.ResponseWriter, r *http.Request) { s.correct(w, r, "") }
+
+// exportCorrection returns a corrected reply as an eval case or a document draft, redacted as stored.
+func (s *Server) exportCorrection(w http.ResponseWriter, r *http.Request) {
+	seq, err := strconv.Atoi(r.PathValue("seq"))
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "unknown reply")
+		return
+	}
+	var body, kind, ext string
+	switch r.URL.Query().Get("as") {
+	case "", "eval":
+		kind, ext = "text/yaml", "yaml"
+		body, err = s.Chat.ExportEval(r.Context(), r.PathValue("id"), seq)
+	case "document":
+		kind, ext = "text/markdown", "md"
+		body, err = s.Chat.ExportDocument(r.Context(), r.PathValue("id"), seq)
+	default:
+		writeErr(w, http.StatusBadRequest, "as must be eval or document")
+		return
+	}
+	if err != nil {
+		s.chatFail(w, r, "export", err)
+		return
+	}
+	w.Header().Set("Content-Type", kind+"; charset=utf-8")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="correction-%d.%s"`, seq, ext))
+	_, _ = w.Write([]byte(body)) //nolint:gosec // G705: YAML or Markdown, sent as an attachment with nosniff, never as HTML
 }
 
 func (s *Server) countChat(m chat.Message) {

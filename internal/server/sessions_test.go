@@ -201,3 +201,45 @@ func TestOtherSitesAreRefused(t *testing.T) {
 		t.Errorf("probe: %d", r.StatusCode)
 	}
 }
+
+func TestCorrectionOverHTTP(t *testing.T) {
+	srv, _ := chatServer(t, "Cause: the app retried the request.", 0)
+	id := newSession(t, srv)
+	read(t, do(t, t.Context(), "POST", srv.URL+"/v1/sessions/"+id+"/messages", `{"text":"charged twice pay_D0ub1e"}`))
+	msg := srv.URL + "/v1/sessions/" + id + "/messages/"
+	for _, c := range []struct {
+		method, path, body string
+		want               int
+	}{
+		{"GET", "2/export", "", 404}, // nothing to export yet
+		{"PUT", "2/correction", `{"text":""}`, 400},
+		{"PUT", "2/correction", `{"text":"` + strings.Repeat("x", 801) + `"}`, 400},
+		{"PUT", "1/correction", `{"text":"not a reply"}`, 404},
+		{"PUT", "x/correction", `{"text":"no"}`, 404},
+		{"PUT", "2/correction", `{"text":"It was the web shop, card 4111 1111 1111 1111."}`, 204},
+		{"GET", "2/export?as=nonsense", "", 400},
+	} {
+		if r := do(t, t.Context(), c.method, msg+c.path, c.body); r.StatusCode != c.want {
+			t.Errorf("%s %s: %d, want %d", c.method, c.path, r.StatusCode, c.want)
+		}
+	}
+	if one := read(t, do(t, t.Context(), "GET", srv.URL+"/v1/sessions/"+id, "")); !strings.Contains(one, "It was the web shop") || strings.Contains(one, "4111 1111") {
+		t.Fatal(one)
+	}
+	for as, want := range map[string]string{"eval": "expect:", "document": "## What is right"} {
+		r := do(t, t.Context(), "GET", msg+"2/export?as="+as, "")
+		body := read(t, r)
+		if r.StatusCode != 200 || !strings.Contains(body, want) || !strings.Contains(body, "It was the web shop") || strings.Contains(body, "4111 1111") || !strings.HasPrefix(r.Header.Get("Content-Disposition"), "attachment") {
+			t.Errorf("%s: %d %s", as, r.StatusCode, body)
+		}
+	}
+	if r := do(t, t.Context(), "PUT", msg+"2/correction", `{"text":"x"}`, "Origin", "https://evil.example"); r.StatusCode != 403 {
+		t.Errorf("cross-site: %d", r.StatusCode)
+	}
+	if r := do(t, t.Context(), "DELETE", msg+"2/correction", ""); r.StatusCode != 204 {
+		t.Error(r.Status)
+	}
+	if r := do(t, t.Context(), "GET", msg+"2/export", ""); r.StatusCode != 404 {
+		t.Error(r.Status)
+	}
+}

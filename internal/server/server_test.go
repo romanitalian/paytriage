@@ -149,8 +149,8 @@ func TestContractRoutes(t *testing.T) {
 			}
 		}
 	}
-	if n != 17 {
-		t.Fatalf("contract has %d operations, test expects 17", n)
+	if n != 20 {
+		t.Fatalf("contract has %d operations, test expects 20", n)
 	}
 }
 

@@ -79,3 +79,5 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, summary:focus
   .sessions { position: static; max-height: 220px; }
   .msg.user { margin-left: 0; }
 }
+.correction { margin-top: 12px; }
+.correction:has(.answer) { border-left: 3px solid var(--accent); padding-left: 12px; }
