@@ -5,7 +5,7 @@ Each milestone ends with something visible: a demo, a number, or a post.
 
 ## M0 · Setup and guardrails (week 0, 2–3 evenings)
 
-- [ ] Create the GitHub repo `romanitalian/paytriage` (private until M6).
+- [x] Create the GitHub repo `romanitalian/paytriage`.
 - [x] Set personal `git config user.email` in this repo.
 - [ ] Create `~/.config/paytriage/denylist.txt` by hand (company names, hosts, ticket prefixes, partner names). Never commit it.
 - [x] Hooks tracked in `.githooks/` (`make hooks` sets `core.hooksPath`): pre-commit, commit-msg, pre-push run `scripts/check-clean-room.sh`; `gitleaks` installed.
@@ -16,7 +16,7 @@ Each milestone ends with something visible: a demo, a number, or a post.
 - [x] World bible `docs/WORLD.md` (not ingested) + corpus v0: 10 runbooks + response-code reference.
 
 Done when: `make up && make migrate` works, CI is green, the clean-room check fails on a planted bad module and a planted denylisted word.
-Status (2026-11-08): **done** — private repo github.com/romanitalian/paytriage, CI green (clean-room, gitleaks over the full history, tests with -race on pgvector, lint). Locally: migrate is idempotent; 15 planted-violation cases behave as expected.
+Status (2026-11-08): **done** — github.com/romanitalian/paytriage, CI green (clean-room, gitleaks over the full history, tests with -race on pgvector, lint). Locally: migrate is idempotent; 15 planted-violation cases behave as expected.
 
 ## M1 · Basic RAG with citations (weeks 1–2)
 
@@ -228,7 +228,8 @@ Learn: PCI thinking applied to LLMs, running models locally, observability for L
 
 ## M6 · Publish (week 8)
 
-- [ ] Run the clean-room check with `--all` one last time, then make the repo public.
+- [x] Run the clean-room check with `--all` one last time, then make the repo public (2026-11-29).
+      Open work is tracked in [issues](https://github.com/romanitalian/paytriage/issues) from here on.
 - [ ] README: problem, architecture diagram, results tables, demo GIF (`ask` on a scenario), how to run in 5 minutes.
 - [ ] Article (Medium / dev.to): "A payment incident assistant in Go that runs on a laptop: hybrid RAG, evals and PAN redaction".
 - [ ] LinkedIn post with one diagram and three numbers; add repo + article to Featured.

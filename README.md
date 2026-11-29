@@ -225,6 +225,7 @@ openapi/            API contract
 deploy/             Docker Compose: PostgreSQL + pgvector; observability stack and its configs in deploy/obs/
 scripts/            clean-room guard, dashboard generator
 migrations/         SQL schema
+openspec/           requirements and proposed changes (OpenSpec)
 docs/               DESIGN.md (architecture), PLAN.md (milestones and every result), WORLD.md (ground truth)
 ```
 
@@ -234,7 +235,9 @@ A personal portfolio project, built from scratch on public open-source dependenc
 
 Done: knowledge base with citations, hybrid retrieval, evaluation with a local judge, agent on a synthetic PSP,
 support workspace, redaction and injection tests, streaming, observability, model-size comparison.
-Next: demo recording and a write-up. Plan and history: [docs/PLAN.md](docs/PLAN.md).
+Next: chat sessions, so a specialist can ask follow-ups and correct the assistant. The backlog is in
+[issues](https://github.com/romanitalian/paytriage/issues), specs are in [openspec/](openspec/), history and
+results in [docs/PLAN.md](docs/PLAN.md). How to take part: [CONTRIBUTING.md](CONTRIBUTING.md). License: [MIT](LICENSE).
 
 The clean-room process (hooks, CI checks, secret scanning) is described in
 [docs/DESIGN.md §3](docs/DESIGN.md#3-clean-room-policy).

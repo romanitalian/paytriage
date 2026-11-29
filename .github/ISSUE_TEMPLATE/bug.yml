@@ -1,0 +1,14 @@
+name: Bug
+description: Something is broken
+labels: ["type: bug"]
+body:
+  - type: markdown
+    attributes:
+      value: "Synthetic data only: no real payments, cards, customers or company names."
+  - type: textarea
+    id: steps
+    attributes: { label: "Steps, expected and actual result" }
+    validations: { required: true }
+  - type: input
+    id: version
+    attributes: { label: "Version, model and OS" }

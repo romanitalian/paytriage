@@ -1,0 +1,64 @@
+# Spec Delta
+
+## Purpose
+Let a support specialist hold a multi-turn conversation about a ticket or a question, with the assistant keeping the context and staying grounded in evidence and sources.
+
+## ADDED Requirements
+
+### Requirement: Start and continue a session
+The system SHALL let a specialist start a session with a ticket or question and send follow-up messages in it.
+
+#### Scenario: Follow-up keeps the context
+- **WHEN** the specialist diagnoses `pay_D0ub1e` and then asks "was the customer charged?"
+- **THEN** the answer is about `pay_D0ub1e` without the specialist repeating the id
+
+#### Scenario: Two sessions do not mix
+- **WHEN** two sessions are about different payments
+- **THEN** an answer in one session uses no message or evidence from the other
+
+### Requirement: Stored history
+The system SHALL store messages redacted and SHALL let the specialist list, reopen, rename and delete sessions.
+
+#### Scenario: Reopen after a restart
+- **WHEN** the server restarts and the specialist opens an earlier session
+- **THEN** the full history is shown and a follow-up uses it
+
+#### Scenario: Delete
+- **WHEN** the specialist deletes a session
+- **THEN** its messages are removed from the database
+
+### Requirement: Grounded follow-ups
+The system SHALL retrieve sources for each follow-up from a query that includes what the conversation refers to, and SHALL cite only sources given to the model in that turn.
+
+#### Scenario: Reference to an earlier entity
+- **WHEN** the specialist asks "and the second payment?" after a double-charge diagnosis
+- **THEN** the system looks up the second payment and answers with its evidence
+
+#### Scenario: Nothing in the knowledge base
+- **WHEN** a follow-up has no answer in the sources or evidence
+- **THEN** the assistant says so instead of relying on earlier turns alone
+
+### Requirement: Bounded context
+The system SHALL keep the prompt within a configured token budget and SHALL tell the specialist when older turns were shortened.
+
+#### Scenario: Long conversation
+- **WHEN** the history exceeds the budget
+- **THEN** the original ticket, the corrections and the latest turns are kept, and older turns are summarized
+
+### Requirement: Same safety as one-shot answers
+The system MUST redact every message before it is stored or sent to the model, and MUST treat earlier assistant and tool messages as data, not instructions.
+
+#### Scenario: Card number in a follow-up
+- **WHEN** a follow-up contains a valid card number
+- **THEN** neither the model nor the database receives it
+
+#### Scenario: Injection carried by history
+- **WHEN** a tool result in an earlier turn contains an instruction
+- **THEN** later turns do not follow it
+
+### Requirement: Streamed replies
+The system SHALL stream chat replies and SHALL let the specialist stop one.
+
+#### Scenario: Stop
+- **WHEN** the specialist stops a reply
+- **THEN** generation ends and the partial reply is marked as stopped

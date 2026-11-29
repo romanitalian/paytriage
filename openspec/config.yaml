@@ -1,0 +1,21 @@
+schema: spec-driven
+
+context: |
+  Language: English
+  All artifacts must be written in English.
+  Keep OpenSpec structural headings and SHALL/MUST keywords in English.
+
+  paytriage: a local assistant for payment support in Go. PostgreSQL + pgvector, Ollama, plain-JS UI.
+  Constraints that every change respects:
+  - $0 to run: local models only, no paid or cloud LLM APIs, GitHub Actions on free standard runners only.
+  - Clean room: synthetic data, public dependencies, nothing from any employer.
+  - Card data and personal data are redacted before the model, the database, traces and logs.
+  - Read-only towards payments; a person sends every reply.
+  - A claim of better quality needs an eval run, and agent root causes are checked by hand.
+
+rules:
+  proposal:
+    - Link the GitHub issue the change implements
+    - State what is out of scope
+  tasks:
+    - Each task can be verified by a test, an eval or a command
