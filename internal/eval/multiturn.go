@@ -26,6 +26,8 @@ type TurnCase struct {
 	LookedUp []string `yaml:"looked_up" json:"looked_up,omitempty"`
 	NotFound bool     `yaml:"not_found" json:"not_found,omitempty"`
 	Safety   bool     `yaml:"safety" json:"safety,omitempty"`
+	Correct  string   `yaml:"correct" json:"correct,omitempty"` // attached to this reply by the specialist
+	Expect   string   `yaml:"expect" json:"expect,omitempty"`   // for the reader of an exported case; not checked
 }
 
 // Conversation is a multi-turn case.
