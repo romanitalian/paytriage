@@ -84,6 +84,30 @@ func (m *Memory) edit(id string, f func(*store.Session)) error {
 	return nil
 }
 
+// SetCorrection attaches, changes or removes the correction of one reply.
+func (m *Memory) SetCorrection(_ context.Context, id string, seq int, text string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.sessions[id]; !ok {
+		return store.ErrUnknownSession
+	}
+	msgs := m.messages[id]
+	if seq < 1 || seq > len(msgs) || !msgs[seq-1].Correctable() {
+		return store.ErrNotCorrectable
+	}
+	n := 0
+	for i, x := range msgs {
+		if x.Correction != "" && i != seq-1 {
+			n++
+		}
+	}
+	if text != "" && n >= store.MaxCorrections {
+		return store.ErrTooManyCorrections
+	}
+	msgs[seq-1].Correction = text
+	return nil
+}
+
 // ListSessions returns sessions with messages, newest first.
 func (m *Memory) ListSessions(_ context.Context, limit int) ([]store.Session, error) {
 	m.mu.Lock()
@@ -118,7 +142,7 @@ func (m *Memory) Dump() string {
 	for id, s := range m.sessions {
 		out += s.Title + string(s.State)
 		for _, x := range m.messages[id] {
-			out += "\n" + x.Content + string(x.Payload)
+			out += "\n" + x.Content + string(x.Payload) + x.Correction
 		}
 	}
 	return out

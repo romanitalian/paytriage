@@ -227,3 +227,47 @@ func TestSecondTurnSurvivesAFailedFirst(t *testing.T) {
 		t.Fatal(s)
 	}
 }
+
+func TestCorrectionsSurviveShortening(t *testing.T) {
+	h := conversation(30, strings.Repeat("detail ", 120))
+	long := strings.Repeat("c", CorrectionLimit)
+	for i, n := range []int{1, 5, 21, 41, 59} {
+		h[n].Correction = fmt.Sprintf("FIX%d %s", i, long)
+	}
+	facts := factsOf(t, ticket)
+	for q := range 3 {
+		c := Build(Input{Ticket: ticket, Facts: facts, History: h, Sources: sources(6, 300), Question: fmt.Sprint("so? ", q)})
+		s := all(c)
+		if c.Shortened == 0 || c.Tokens > Budget {
+			t.Fatalf("shortened %d, %d tokens", c.Shortened, c.Tokens)
+		}
+		for i := range 5 {
+			if n := strings.Count(s, fmt.Sprintf("FIX%d %s", i, long)); n != 1 {
+				t.Errorf("correction %d appears %d times", i, n)
+			}
+		}
+	}
+}
+
+// Without corrections nothing changes in the prompt; with one, everything before it stays the same.
+func TestCorrectionOnlyAppends(t *testing.T) {
+	facts := factsOf(t, ticket)
+	h := conversation(3, "")
+	in := Input{Ticket: ticket, Facts: facts, History: h, Sources: sources(2, 50), Question: "q"}
+	before := Build(in)
+	h[5].Correction = "FIX"
+	after := Build(in)
+	if len(after.Messages) != len(before.Messages)+1 {
+		t.Fatalf("%d → %d messages", len(before.Messages), len(after.Messages))
+	}
+	same := 0
+	for i := range before.Messages {
+		if before.Messages[i].Content != after.Messages[i].Content {
+			break
+		}
+		same++
+	}
+	if !strings.Contains(after.Messages[same].Content, "FIX") {
+		t.Fatalf("first difference at %d: %s", same, after.Messages[same].Content)
+	}
+}

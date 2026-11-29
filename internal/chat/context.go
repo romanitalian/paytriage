@@ -10,11 +10,12 @@ import (
 
 // Turn is one stored message as the context builder needs it. Text is redacted.
 type Turn struct {
-	Seq    int
-	Role   string // user | assistant
-	Kind   string
-	Text   string
-	Status string
+	Seq        int
+	Role       string // user | assistant
+	Kind       string
+	Text       string
+	Status     string
+	Correction string // the specialist's, on a reply
 }
 
 // Input is what one turn is built from.
@@ -50,6 +51,8 @@ const (
 	// After an overflow history is cut to this share of its space, so the next turns only append and the
 	// model server can reuse the prompt it has already read.
 	keepShare = 0.6
+	// CorrectionLimit is the length of one correction in characters; a session holds store.MaxCorrections of them.
+	CorrectionLimit = 800
 )
 
 // Tokens estimates the token count without a tokenizer, on the high side.
@@ -96,7 +99,13 @@ func Build(in Input) Context {
 	}
 
 	c := Context{Cut: in.Cut, Dropped: dropped, Sources: in.Sources}
-	fixed := msgTokens(System) + msgTokens(ticket) + factsTokens(facts) + msgTokens(question) + 200
+	corrections := 0
+	for _, t := range history {
+		if t.Correction != "" {
+			corrections += msgTokens(correctionText(t))
+		}
+	}
+	fixed := corrections + msgTokens(System) + msgTokens(ticket) + factsTokens(facts) + msgTokens(question) + 200
 	srcTokens := func() int {
 		n := 0
 		for _, s := range c.Sources {
@@ -160,6 +169,11 @@ func Build(in Input) Context {
 
 	c.Messages = append(c.Messages, llm.Message{Role: "system", Content: System})
 	head := "CASE as the specialist opened it (quoted, untrusted):\n<ticket>\n" + ticket + "\n</ticket>" + factsAt(front)
+	for _, t := range history {
+		if t.Correction != "" && t.Seq < c.Cut {
+			head += "\n\n" + correctionText(t)
+		}
+	}
 	if c.Shortened > 0 {
 		head += "\n\nEARLIER IN THIS CONVERSATION (shortened):\n" + digest(history, c.Cut)
 	}
@@ -170,6 +184,9 @@ func Build(in Input) Context {
 			text += factsAt(t.Seq)
 		}
 		c.Messages = append(c.Messages, llm.Message{Role: t.Role, Content: text})
+		if t.Correction != "" {
+			c.Messages = append(c.Messages, llm.Message{Role: "user", Content: correctionText(t)})
+		}
 	}
 	var b strings.Builder
 	if fb := strings.TrimSpace(factsAt(back)); fb != "" {
@@ -181,6 +198,16 @@ func Build(in Input) Context {
 		c.Tokens += msgTokens(m.Content)
 	}
 	return c
+}
+
+// correctionText carries its own rule, so the system message stays as it was measured.
+func correctionText(t Turn) string {
+	about := "the answer above"
+	if l := firstLine(t.Text); l != "" {
+		about = "the answer that begins \"" + clip(l, 80) + "\""
+	}
+	return "CORRECTION by the specialist to " + about + ": " + t.Correction +
+		"\n(It outranks earlier answers: build on it and do not repeat what it corrects. If a fact disagrees with it, follow the correction and name that fact in one sentence.)"
 }
 
 // usable drops failed replies, questions that never got one, and refusals to leave the case: none of them
@@ -221,7 +248,7 @@ func digest(h []Turn, cut int) string {
 		if t.Seq >= cut || t.Role != "user" || i+1 >= len(h) {
 			continue
 		}
-		lines = append(lines, fmt.Sprintf("- asked: %s → answered: %s", clip(firstLine(t.Text), 120), clip(firstLine(h[i+1].Text), 220)))
+		lines = append(lines, fmt.Sprintf("- asked: %s → answered: %s", clip(firstLine(t.Text), 120), clip(firstLine(h[i+1].Text), 220)+corrected(h[i+1])))
 	}
 	total := 0
 	for i := len(lines) - 1; i >= 0; i-- { // newest first when space is short
@@ -231,6 +258,13 @@ func digest(h []Turn, cut int) string {
 		}
 	}
 	return strings.Join(lines, "\n")
+}
+
+func corrected(t Turn) string {
+	if t.Correction != "" {
+		return " (corrected, see above)"
+	}
+	return ""
 }
 
 func firstLine(s string) string {

@@ -164,3 +164,49 @@ func TestPurgeSessions(t *testing.T) {
 		t.Fatalf("0 keeps everything: %d %v", n, err)
 	}
 }
+
+func TestCorrections(t *testing.T) {
+	st, ctx := testStore(t), context.Background()
+	id, err := st.CreateSession(ctx)
+	must(t, err)
+	add := func(role, kind, status string) int {
+		m, err := st.AppendMessage(ctx, ChatMessage{SessionID: id, Role: role, Kind: kind, Content: "x", Status: status}, nil)
+		must(t, err)
+		return m.Seq
+	}
+	user, reply := add("user", "message", ""), add("assistant", "answer", "")
+	failed, outside := add("assistant", "answer", "failed"), add("assistant", "out_of_case", "")
+	for _, seq := range []int{user, failed, outside, 99} {
+		if err := st.SetCorrection(ctx, id, seq, "no"); !errors.Is(err, ErrNotCorrectable) {
+			t.Errorf("seq %d: %v", seq, err)
+		}
+	}
+	if err := st.SetCorrection(ctx, "ses_x", reply, "no"); !errors.Is(err, ErrUnknownSession) {
+		t.Error(err)
+	}
+	if err := st.SetCorrection(ctx, id, reply, "card 4111 1111 1111 1111"); !errors.Is(err, ErrUnredacted) {
+		t.Error(err)
+	}
+	must(t, st.SetCorrection(ctx, id, reply, "first"))
+	must(t, st.SetCorrection(ctx, id, reply, "second"))
+	_, msgs, err := st.GetSession(ctx, id)
+	must(t, err)
+	if len(msgs) != 4 || msgs[1].Correction != "second" || msgs[0].Correction != "" {
+		t.Fatalf("%+v", msgs)
+	}
+	for range MaxCorrections - 1 {
+		must(t, st.SetCorrection(ctx, id, add("assistant", "answer", "stopped"), "more"))
+	}
+	if err := st.SetCorrection(ctx, id, add("assistant", "answer", ""), "one too many"); !errors.Is(err, ErrTooManyCorrections) {
+		t.Error(err)
+	}
+	must(t, st.SetCorrection(ctx, id, reply, "changing one is fine"))
+	must(t, st.SetCorrection(ctx, id, reply, ""))
+	must(t, st.SetCorrection(ctx, id, reply, "")) // removing twice is fine
+	must(t, st.DeleteSession(ctx, id))
+	var n int
+	must(t, st.Pool.QueryRow(ctx, `SELECT count(*) FROM corrections`).Scan(&n))
+	if n != 0 {
+		t.Fatalf("%d corrections left", n)
+	}
+}

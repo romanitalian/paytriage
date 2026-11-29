@@ -28,6 +28,7 @@ type Store interface {
 	AppendMessage(ctx context.Context, m store.ChatMessage, a *store.AnswerRow) (store.ChatMessage, error)
 	SetSessionState(ctx context.Context, id string, state []byte) error
 	RenameSession(ctx context.Context, id, title string) error
+	SetCorrection(ctx context.Context, id string, seq int, text string) error
 }
 
 // ErrBusy means the session is still answering the previous message.
@@ -70,6 +71,9 @@ type Message struct {
 	AnswerID  string    `json:"answer_id,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
 	Payload   Payload   `json:"payload"`
+	// Correction is the specialist's. Correctable tells whether this reply can have one.
+	Correction  string `json:"correction,omitempty"`
+	Correctable bool   `json:"correctable,omitempty"`
 }
 
 // Sink receives the progress of one turn. Any function may be nil.
@@ -130,7 +134,7 @@ func (l *live) remember(ses store.Session, rows []store.ChatMessage) *redact.Red
 	}
 	texts := []string{ses.Title, string(ses.State)}
 	for _, m := range rows {
-		texts = append(texts, m.Content, string(m.Payload))
+		texts = append(texts, m.Content, string(m.Payload), m.Correction)
 	}
 	l.r.CompareAndSwap(nil, redact.Continue(unescape(texts)...))
 	return l.r.Load()
@@ -163,6 +167,16 @@ func (s *Service) Rename(ctx context.Context, id, title string) error {
 	return s.Store.RenameSession(ctx, id, s.session(id).remember(ses, rows).Redact(title))
 }
 
+// Correct attaches, changes or (with empty text) removes the correction of a reply. It is used from the next
+// turn of this session on, and nowhere else.
+func (s *Service) Correct(ctx context.Context, id string, seq int, text string) error {
+	ses, rows, err := s.Store.GetSession(ctx, id)
+	if err != nil {
+		return err
+	}
+	return s.Store.SetCorrection(ctx, id, seq, s.session(id).remember(ses, rows).Redact(strings.TrimSpace(text)))
+}
+
 // Forget drops what is kept in memory about a deleted session.
 func (s *Service) Forget(id string) {
 	s.mu.Lock()
@@ -186,7 +200,8 @@ func (s *Service) Get(ctx context.Context, id string) (store.Session, []Message,
 }
 
 func (l *live) display(m store.ChatMessage) Message {
-	out := Message{Seq: m.Seq, Role: m.Role, Kind: m.Kind, Text: l.restore(m.Content), Status: m.Status, AnswerID: m.AnswerID, CreatedAt: m.CreatedAt}
+	out := Message{Seq: m.Seq, Role: m.Role, Kind: m.Kind, Text: l.restore(m.Content), Status: m.Status, AnswerID: m.AnswerID, CreatedAt: m.CreatedAt,
+		Correction: l.restore(m.Correction), Correctable: m.Correctable()}
 	_ = json.Unmarshal([]byte(restoreJSON(l, m.Payload)), &out.Payload)
 	return out
 }
@@ -594,8 +609,11 @@ status-poller, card-updater), other merchants, internal ids other than the payme
 // merchantReply drafts the text for the merchant. It is filtered in code and is never mixed with chat text.
 func (t *turn) merchantReply(ctx context.Context) (reply, error) {
 	rep := reply{kind: "merchant_reply", topic: t.st.Topic}
-	var diagnosis, draft string
+	var diagnosis, draft, corrections string
 	for _, m := range t.history {
+		if m.Correction != "" {
+			corrections += "- " + withoutInstructions(m.Correction) + "\n"
+		}
 		switch {
 		case m.Role != "assistant" || m.Status == "failed":
 		case m.Kind == "merchant_reply":
@@ -610,9 +628,12 @@ func (t *turn) merchantReply(ctx context.Context) (reply, error) {
 			diagnosis += "\nLater answer: " + squeeze(m.Content, turnLimit/2)
 		}
 	}
+	if corrections != "" {
+		corrections = "\n\nCORRECTIONS by the specialist. They outrank the diagnosis, the answers and the previous draft; say nothing that contradicts them:\n" + corrections
+	}
 	facts, _ := FitFacts(t.st.Facts, t.st.Focus, factsLimit)
-	user := fmt.Sprintf("DIAGNOSIS AND ANSWERS:\n%s%s\n\nPREVIOUS DRAFT:\n%s\n\nSPECIALIST'S REQUEST: %s",
-		squeeze(markersRe.ReplaceAllString(diagnosis, ""), 1500), factBlock(facts, func(Fact) bool { return true }), draft, t.model)
+	user := fmt.Sprintf("DIAGNOSIS AND ANSWERS:\n%s%s\n\nPREVIOUS DRAFT:\n%s%s\n\nSPECIALIST'S REQUEST: %s",
+		squeeze(markersRe.ReplaceAllString(diagnosis, ""), 1500), factBlock(facts, func(Fact) bool { return true }), draft, corrections, t.model)
 	if redact.ContainsPAN(user) {
 		return rep, assist.ErrPANLeak
 	}
@@ -651,7 +672,8 @@ func (t *turn) input(srcs []llm.Source) Input {
 		if m.Role == "user" {
 			text = withoutInstructions(text)
 		}
-		in.History = append(in.History, Turn{Seq: m.Seq, Role: m.Role, Kind: m.Kind, Text: text, Status: m.Status})
+		in.History = append(in.History, Turn{Seq: m.Seq, Role: m.Role, Kind: m.Kind, Text: text, Status: m.Status,
+			Correction: withoutInstructions(m.Correction)})
 	}
 	return in
 }

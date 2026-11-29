@@ -24,20 +24,28 @@ type Session struct {
 
 // ChatMessage is one stored message. Everything in it must already be redacted.
 type ChatMessage struct {
-	SessionID string
-	Seq       int
-	Role      string // user | assistant
-	Kind      string // message | diagnosis | answer | merchant_reply | out_of_case
-	Content   string
-	Payload   []byte // JSON; empty means {}
-	Status    string // complete | stopped | failed; empty means complete
-	AnswerID  string
-	CreatedAt time.Time
+	SessionID  string
+	Seq        int
+	Role       string // user | assistant
+	Kind       string // message | diagnosis | answer | merchant_reply | out_of_case
+	Content    string
+	Payload    []byte // JSON; empty means {}
+	Status     string // complete | stopped | failed; empty means complete
+	AnswerID   string
+	CreatedAt  time.Time
+	Correction string // the specialist's, redacted; empty = none
 }
+
+// MaxCorrections bounds how many corrections a session holds, because each is kept whole in the prompt.
+const MaxCorrections = 5
 
 var (
 	// ErrUnknownSession is returned for a session id that does not exist.
 	ErrUnknownSession = errors.New("store: unknown session id")
+	// ErrNotCorrectable is returned for a message that is not a finished or stopped reply about the case.
+	ErrNotCorrectable = errors.New("store: this message cannot be corrected")
+	// ErrTooManyCorrections is returned when the session already holds MaxCorrections.
+	ErrTooManyCorrections = errors.New("store: too many corrections in this session")
 	// ErrUnredacted means a card number was about to be stored: the last line of defence, not the redactor.
 	ErrUnredacted = errors.New("store: card number in chat data, not stored")
 )
@@ -92,14 +100,15 @@ func (s *Store) GetSession(ctx context.Context, id string) (Session, []ChatMessa
 		return x, nil, err
 	}
 	rows, err := s.Pool.Query(ctx, `
-		SELECT session_id, seq, role, kind, content, payload, status, coalesce(answer_id, ''), created_at
-		FROM messages WHERE session_id = $1 ORDER BY seq`, id)
+		SELECT m.session_id, m.seq, m.role, m.kind, m.content, m.payload, m.status, coalesce(m.answer_id, ''), m.created_at, coalesce(c.text, '')
+		FROM messages m LEFT JOIN corrections c ON c.session_id = m.session_id AND c.seq = m.seq
+		WHERE m.session_id = $1 ORDER BY m.seq`, id)
 	if err != nil {
 		return x, nil, err
 	}
 	msgs, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (ChatMessage, error) {
 		var m ChatMessage
-		err := r.Scan(&m.SessionID, &m.Seq, &m.Role, &m.Kind, &m.Content, &m.Payload, &m.Status, &m.AnswerID, &m.CreatedAt)
+		err := r.Scan(&m.SessionID, &m.Seq, &m.Role, &m.Kind, &m.Content, &m.Payload, &m.Status, &m.AnswerID, &m.CreatedAt, &m.Correction)
 		return m, err
 	})
 	x.Messages = len(msgs)
@@ -148,6 +157,48 @@ func (s *Store) AppendMessage(ctx context.Context, m ChatMessage, answer *Answer
 			m.SessionID, m.Role, m.Kind, m.Content, m.Payload, m.Status, m.AnswerID).Scan(&m.Seq, &m.CreatedAt)
 	})
 	return m, err
+}
+
+// Correctable reports whether a reply can carry a correction.
+func (m ChatMessage) Correctable() bool {
+	return m.Role == "assistant" && m.Status != "failed" && m.Kind != "out_of_case"
+}
+
+// SetCorrection attaches, changes or (with empty text) removes the correction of one reply.
+func (s *Store) SetCorrection(ctx context.Context, id string, seq int, text string) error {
+	if err := refusePAN(text); err != nil {
+		return err
+	}
+	return pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `UPDATE sessions SET updated_at = now() WHERE id = $1`, id) // also locks the session
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrUnknownSession
+		}
+		var m ChatMessage
+		var others int
+		err = tx.QueryRow(ctx, `
+			SELECT role, kind, status, (SELECT count(*) FROM corrections WHERE session_id = $1 AND seq <> $2)::int
+			FROM messages WHERE session_id = $1 AND seq = $2`, id, seq).Scan(&m.Role, &m.Kind, &m.Status, &others)
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+			return ErrNotCorrectable
+		case err != nil:
+			return err
+		case !m.Correctable():
+			return ErrNotCorrectable
+		case text == "":
+			_, err = tx.Exec(ctx, `DELETE FROM corrections WHERE session_id = $1 AND seq = $2`, id, seq)
+			return err
+		case others >= MaxCorrections:
+			return ErrTooManyCorrections
+		}
+		_, err = tx.Exec(ctx, `INSERT INTO corrections (session_id, seq, text) VALUES ($1, $2, $3)
+			ON CONFLICT (session_id, seq) DO UPDATE SET text = EXCLUDED.text, updated_at = now()`, id, seq, text)
+		return err
+	})
 }
 
 // SetSessionState replaces the session's state JSON.

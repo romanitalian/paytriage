@@ -164,6 +164,11 @@ func RunConversations(ctx context.Context, s *chat.Service, newSession func(cont
 			} else {
 				r.Problems = t.check(m)
 			}
+			if t.Correct != "" && err == nil {
+				if err := s.Correct(ctx, id, m.Seq, t.Correct); err != nil {
+					r.Problems = append(r.Problems, "correction: "+err.Error())
+				}
+			}
 			res.Turns = append(res.Turns, r)
 		}
 		out = append(out, res)
