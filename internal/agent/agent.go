@@ -65,6 +65,7 @@ type Diagnosis struct {
 	Steps      []Step       `json:"steps"`
 	Turns      int          `json:"turns"`
 	Playbooks  []string     `json:"playbooks,omitempty"` // symptom rules that matched
+	Evidence   Evidence     `json:"-"`                   // what code fetched, typed and not redacted
 	Structured Structured   `json:"structured"`
 	Latency    time.Duration
 	Redacted   map[redact.Kind]int `json:"redacted"`
@@ -209,27 +210,34 @@ func (a *Agent) Diagnose(ctx context.Context, question string) (d Diagnosis, err
 	return d, nil
 }
 
-// evidence fetches the payment, its events, its merchant and their logs for every id in the question,
-// and builds the knowledge-base query from the facts (decline code, acquirer, status) instead of the
-// bare question, which for "why did pay_X fail?" carries no symptom at all.
-func (a *Agent) evidence(q string, r *redact.Redactor, d *Diagnosis) (string, string, string) {
-	var b strings.Builder
-	kb := []string{q}
-	f := &facts{question: q}
+// Record is one piece of data fetched by code, with its typed value.
+type Record struct {
+	Tool  string
+	Args  string
+	Value any
+	Err   error
+}
+
+// Evidence is everything code fetched for a set of payments and merchants. Values are not redacted yet.
+type Evidence struct {
+	Records   []Record
+	Payments  []fakepsp.Payment
+	Merchants []fakepsp.Merchant
+	Playbooks []string
+	Hints     string   // the matched playbooks' hints, one per line
+	KBTerms   []string // symptom words for the knowledge-base query
+}
+
+// Gather fetches the payment, its events, its merchant and their logs for every id, and runs the playbooks
+// that match. question is used only to recognise merchant-level symptoms.
+func (a *Agent) Gather(question string, ids []string) Evidence {
+	var ev Evidence
+	f := &facts{question: question}
 	add := func(name, args string, v any, err error) {
-		step := Step{Tool: name, Args: args, Auto: true}
-		text := ""
-		if err != nil {
-			step.Error, text = err.Error(), "error: "+err.Error()
-		} else {
-			text = r.Redact(compactJSON(v))
-			step.Result = truncate(text, 600)
-		}
-		d.Steps = append(d.Steps, step)
-		fmt.Fprintf(&b, "<tool_result name=%q args=%s untrusted=\"true\">\n%s\n</tool_result>\n", name, args, text)
+		ev.Records = append(ev.Records, Record{Tool: name, Args: args, Value: v, Err: err})
 	}
 	merchants := map[string]time.Time{}
-	for _, id := range RouteRe.FindAllString(q, -1) {
+	for _, id := range ids {
 		if strings.HasPrefix(id, "m_") {
 			if _, ok := merchants[id]; !ok {
 				merchants[id] = time.Time{}
@@ -241,22 +249,22 @@ func (a *Agent) evidence(q string, r *redact.Redactor, d *Diagnosis) (string, st
 		if err != nil {
 			continue
 		}
-		ev, err := a.PSP.Events(id)
-		add("list_events", fmt.Sprintf(`{"payment_id":%q}`, id), ev, err)
+		events, err := a.PSP.Events(id)
+		add("list_events", fmt.Sprintf(`{"payment_id":%q}`, id), events, err)
 		add("search_logs", fmt.Sprintf(`{"payment_id":%q}`, id), a.PSP.SearchLogs(fakepsp.LogQuery{PaymentID: id, Limit: 20}), nil)
 		merchants[p.MerchantID] = p.CreatedAt
 		f.payments = append(f.payments, p)
-		kb = append(kb, "decline code "+p.DeclineCode, p.Acquirer, p.Status, "3DS "+p.ThreeDS)
+		ev.KBTerms = append(ev.KBTerms, "decline code "+p.DeclineCode, p.Acquirer, p.Status, "3DS "+p.ThreeDS)
 		if p.Recurring {
-			kb = append(kb, "recurring subscription renewal")
+			ev.KBTerms = append(ev.KBTerms, "recurring subscription renewal")
 		}
 	}
-	ids := make([]string, 0, len(merchants))
+	mids := make([]string, 0, len(merchants))
 	for id := range merchants {
-		ids = append(ids, id)
+		mids = append(mids, id)
 	}
-	sort.Strings(ids) // stable prompt order
-	for _, id := range ids {
+	sort.Strings(mids) // stable prompt order
+	for _, id := range mids {
 		at := merchants[id]
 		m, err := a.PSP.Merchant(id)
 		add("get_merchant", fmt.Sprintf(`{"merchant_id":%q}`, id), m, err)
@@ -270,15 +278,38 @@ func (a *Agent) evidence(q string, r *redact.Redactor, d *Diagnosis) (string, st
 		}
 		add("search_logs", fmt.Sprintf(`{"merchant_id":%q,"level":"WARN"}`, id), a.PSP.SearchLogs(lq), nil)
 	}
+	ev.Hints, ev.Playbooks = a.applyPlaybooks(f, add)
+	ev.Payments, ev.Merchants = f.payments, f.merchants
+	return ev
+}
+
+// evidence gathers data for every id in the question and renders it for the prompt, redacted. The
+// knowledge-base query is built from the facts (decline code, acquirer, status) instead of the bare
+// question, which for "why did pay_X fail?" carries no symptom at all.
+func (a *Agent) evidence(q string, r *redact.Redactor, d *Diagnosis) (string, string, string) {
+	ev := a.Gather(q, RouteRe.FindAllString(q, -1))
+	d.Evidence, d.Playbooks = ev, ev.Playbooks
+	var b strings.Builder
+	for _, rec := range ev.Records {
+		step := Step{Tool: rec.Tool, Args: rec.Args, Auto: true}
+		text := ""
+		if rec.Err != nil {
+			step.Error, text = rec.Err.Error(), "error: "+rec.Err.Error()
+		} else {
+			text = r.Redact(compactJSON(rec.Value))
+			step.Result = truncate(text, 600)
+		}
+		d.Steps = append(d.Steps, step)
+		fmt.Fprintf(&b, "<tool_result name=%q args=%s untrusted=\"true\">\n%s\n</tool_result>\n", rec.Tool, rec.Args, text)
+	}
 	hints := ""
-	if h, names := a.applyPlaybooks(f, add); len(names) > 0 {
-		d.Playbooks = names
-		hints = "\nSUPPORT PLAYBOOK for the symptoms above (Acme Pay's own rules; check them against the data):\n" + h
+	if len(ev.Playbooks) > 0 {
+		hints = "\nSUPPORT PLAYBOOK for the symptoms above (Acme Pay's own rules; check them against the data):\n" + ev.Hints
 	}
 	if b.Len() == 0 {
 		b.WriteString("(no payment or merchant found in the question)")
 	}
-	return b.String(), strings.Join(kb, " "), hints
+	return b.String(), strings.Join(append([]string{q}, ev.KBTerms...), " "), hints
 }
 
 func compactJSON(v any) string {

@@ -8,7 +8,7 @@
 
 ## 2. Context
 
-- [ ] 2.1 Context builder with a token budget, fact sheet, window and shortened turns; unit tests
+- [x] 2.1 Context builder with a token budget, fact sheet, window and shortened turns; unit tests
 - [ ] 2.2 Follow-up resolution from session entities
 - [ ] 2.3 Measure prompt-cache reuse in Ollama across turns
 
