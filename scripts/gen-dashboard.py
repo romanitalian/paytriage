@@ -78,6 +78,15 @@ ts("p95 latency by route (dots are traces)",
    12, 12, unit="s", exemplar=True, desc="Exemplar dots carry a trace id: click one to open the trace.")
 y += 8
 
+# ---- Chat
+row("Chat")
+ts("Replies per minute by kind", [('sum by (kind, status) (rate(paytriage_chat_turns_total[$__rate_interval])) * 60', "{{kind}} {{status}}")], 0, 8, stack=True)
+ts("p95 time to answer by kind", [('histogram_quantile(0.95, sum by (le, kind) (rate(paytriage_chat_turn_seconds_bucket[$__rate_interval])))', "{{kind}}")], 8, 8, unit="s")
+ts("Follow-up prompt size (estimated tokens)", [('histogram_quantile(0.5, sum by (le) (rate(paytriage_chat_context_tokens_bucket[$__rate_interval])))', "p50"),
+                                                ('histogram_quantile(0.95, sum by (le) (rate(paytriage_chat_context_tokens_bucket[$__rate_interval])))', "p95")],
+   16, 8, desc="The budget is 8,000. Above it older turns are shortened.")
+y += 8
+
 # ---- Pipeline
 row("Pipeline steps (from traces)")
 ts("p95 time per step",

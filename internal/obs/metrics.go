@@ -35,6 +35,10 @@ type Metrics struct {
 	retrieval    prometheus.Histogram
 	redactions   *prometheus.CounterVec
 	playbooks    *prometheus.CounterVec
+	chatTurns    *prometheus.CounterVec
+	chatTime     *prometheus.HistogramVec
+	chatContext  prometheus.Histogram
+	chatShort    prometheus.Counter
 }
 
 // New registers the collectors (plus Go runtime and process metrics) on a fresh registry.
@@ -74,6 +78,17 @@ func New(version string) *Metrics {
 		playbooks: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "paytriage_agent_playbooks_total", Help: "Symptom playbooks that matched a diagnosis."}, []string{"playbook"}),
 	}
+	m.chatTurns = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "paytriage_chat_turns_total", Help: "Chat replies by kind and status."}, []string{"kind", "status"})
+	m.chatTime = prometheus.NewHistogramVec(prometheus.HistogramOpts{
+		Name: "paytriage_chat_turn_seconds", Help: "Time to answer a chat message, by kind of reply.",
+		Buckets: []float64{0.1, 1, 5, 10, 15, 20, 30, 45, 60, 90, 120, 180}}, []string{"kind"})
+	m.chatContext = prometheus.NewHistogram(prometheus.HistogramOpts{
+		Name: "paytriage_chat_context_tokens", Help: "Estimated prompt size of a follow-up.",
+		Buckets: []float64{1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000}})
+	m.chatShort = prometheus.NewCounter(prometheus.CounterOpts{
+		Name: "paytriage_chat_shortened_total", Help: "Follow-ups whose older turns were shortened."})
+	m.Registry.MustRegister(m.chatTurns, m.chatTime, m.chatContext, m.chatShort)
 	build := prometheus.NewGaugeVec(prometheus.GaugeOpts{
 		Name: "paytriage_build_info", Help: "Always 1; labels carry the build."}, []string{"version"})
 	build.WithLabelValues(version).Set(1)
@@ -81,6 +96,18 @@ func New(version string) *Metrics {
 		m.toolCalls, m.notFound, m.feedback, m.retrieval, m.redactions, m.playbooks, build,
 		collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	return m
+}
+
+// ChatTurn records one chat reply. contextTokens is 0 for replies that did not build a follow-up prompt.
+func (m *Metrics) ChatTurn(kind, status string, took time.Duration, contextTokens int, shortened bool) {
+	m.chatTurns.WithLabelValues(kind, status).Inc()
+	m.chatTime.WithLabelValues(kind).Observe(took.Seconds())
+	if contextTokens > 0 {
+		m.chatContext.Observe(float64(contextTokens))
+	}
+	if shortened {
+		m.chatShort.Inc()
+	}
 }
 
 // Retrieval records one retrieval.

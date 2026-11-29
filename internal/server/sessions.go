@@ -175,8 +175,14 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 	case !accepted:
 		s.chatFail(w, r, "chat", err)
 	case r.Context().Err() != nil:
+		if s.Metrics != nil {
+			s.Metrics.ChatTurn("answer", "stopped", time.Since(start), 0, false)
+		}
 		slog.InfoContext(r.Context(), "server: chat reply stopped", "ms", time.Since(start).Milliseconds())
 	default:
+		if s.Metrics != nil {
+			s.Metrics.ChatTurn("answer", "failed", time.Since(start), 0, false)
+		}
 		text := "the answer failed; send the message again"
 		if errors.Is(err, llm.ErrUnavailable) {
 			text = "local model unavailable: start Ollama and pull the models"
@@ -191,6 +197,7 @@ func (s *Server) countChat(m chat.Message) {
 	if s.Metrics == nil {
 		return
 	}
+	s.Metrics.ChatTurn(m.Kind, m.Status, time.Duration(m.Payload.LatencyMS)*time.Millisecond, m.Payload.ContextTokens, m.Payload.Shortened > 0)
 	for _, st := range m.Payload.Steps {
 		s.Metrics.ToolCall(st.Tool, st.Auto)
 	}

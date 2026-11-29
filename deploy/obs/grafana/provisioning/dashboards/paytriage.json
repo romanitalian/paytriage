@@ -471,7 +471,7 @@
     },
     {
       "type": "row",
-      "title": "Pipeline steps (from traces)",
+      "title": "Chat",
       "id": 10,
       "collapsed": false,
       "gridPos": {
@@ -484,8 +484,181 @@
     },
     {
       "type": "timeseries",
-      "title": "p95 time per step",
+      "title": "Replies per minute by kind",
       "id": 11,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 14
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "stacking": {
+              "mode": "normal"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (kind, status) (rate(paytriage_chat_turns_total[$__rate_interval])) * 60",
+          "legendFormat": "{{kind}} {{status}}",
+          "refId": "A",
+          "exemplar": false
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "p95 time to answer by kind",
+      "id": 12,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 14
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "stacking": {
+              "mode": "none"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "histogram_quantile(0.95, sum by (le, kind) (rate(paytriage_chat_turn_seconds_bucket[$__rate_interval])))",
+          "legendFormat": "{{kind}}",
+          "refId": "A",
+          "exemplar": false
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Follow-up prompt size (estimated tokens)",
+      "id": 13,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "The budget is 8,000. Above it older turns are shortened.",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 14
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "stacking": {
+              "mode": "none"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "histogram_quantile(0.5, sum by (le) (rate(paytriage_chat_context_tokens_bucket[$__rate_interval])))",
+          "legendFormat": "p50",
+          "refId": "A",
+          "exemplar": false
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(paytriage_chat_context_tokens_bucket[$__rate_interval])))",
+          "legendFormat": "p95",
+          "refId": "B",
+          "exemplar": false
+        }
+      ]
+    },
+    {
+      "type": "row",
+      "title": "Pipeline steps (from traces)",
+      "id": 14,
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 22
+      },
+      "panels": []
+    },
+    {
+      "type": "timeseries",
+      "title": "p95 time per step",
+      "id": 15,
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -495,7 +668,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 14
+        "y": 23
       },
       "fieldConfig": {
         "defaults": {
@@ -535,7 +708,7 @@
     {
       "type": "timeseries",
       "title": "Steps per minute",
-      "id": 12,
+      "id": 16,
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -545,7 +718,7 @@
         "h": 8,
         "w": 6,
         "x": 12,
-        "y": 14
+        "y": 23
       },
       "fieldConfig": {
         "defaults": {
@@ -585,7 +758,7 @@
     {
       "type": "timeseries",
       "title": "Retrieval p50 / p95",
-      "id": 13,
+      "id": 17,
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -595,7 +768,7 @@
         "h": 8,
         "w": 6,
         "x": 18,
-        "y": 14
+        "y": 23
       },
       "fieldConfig": {
         "defaults": {
@@ -645,20 +818,20 @@
     {
       "type": "row",
       "title": "Local model",
-      "id": 14,
+      "id": 18,
       "collapsed": false,
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 22
+        "y": 31
       },
       "panels": []
     },
     {
       "type": "timeseries",
       "title": "Generation speed (p50)",
-      "id": 15,
+      "id": 19,
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -668,7 +841,7 @@
         "h": 8,
         "w": 6,
         "x": 0,
-        "y": 23
+        "y": 32
       },
       "fieldConfig": {
         "defaults": {
@@ -708,7 +881,7 @@
     {
       "type": "timeseries",
       "title": "Tokens per minute",
-      "id": 16,
+      "id": 20,
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -718,7 +891,7 @@
         "h": 8,
         "w": 6,
         "x": 6,
-        "y": 23
+        "y": 32
       },
       "fieldConfig": {
         "defaults": {
@@ -758,7 +931,7 @@
     {
       "type": "timeseries",
       "title": "Model load time p95 (cold starts)",
-      "id": 17,
+      "id": 21,
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -768,7 +941,7 @@
         "h": 8,
         "w": 6,
         "x": 12,
-        "y": 23
+        "y": 32
       },
       "fieldConfig": {
         "defaults": {
@@ -808,7 +981,7 @@
     {
       "type": "timeseries",
       "title": "Prompt reading time p95",
-      "id": 18,
+      "id": 22,
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -818,7 +991,7 @@
         "h": 8,
         "w": 6,
         "x": 18,
-        "y": 23
+        "y": 32
       },
       "fieldConfig": {
         "defaults": {
@@ -858,20 +1031,20 @@
     {
       "type": "row",
       "title": "Agent and answer quality (since server start)",
-      "id": 19,
+      "id": 23,
       "collapsed": false,
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 31
+        "y": 40
       },
       "panels": []
     },
     {
       "type": "bargauge",
       "title": "Tool calls (auto = fetched by code)",
-      "id": 20,
+      "id": 24,
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -881,7 +1054,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 32
+        "y": 41
       },
       "fieldConfig": {
         "defaults": {
@@ -916,7 +1089,7 @@
     {
       "type": "bargauge",
       "title": "Symptom playbooks matched",
-      "id": 21,
+      "id": 25,
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -926,7 +1099,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 32
+        "y": 41
       },
       "fieldConfig": {
         "defaults": {
@@ -961,7 +1134,7 @@
     {
       "type": "bargauge",
       "title": "Values redacted before the model",
-      "id": 22,
+      "id": 26,
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -971,7 +1144,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 32
+        "y": 41
       },
       "fieldConfig": {
         "defaults": {
@@ -1006,7 +1179,7 @@
     {
       "type": "stat",
       "title": "Not in the knowledge base",
-      "id": 23,
+      "id": 27,
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -1016,7 +1189,7 @@
         "h": 5,
         "w": 6,
         "x": 0,
-        "y": 40
+        "y": 49
       },
       "fieldConfig": {
         "defaults": {
@@ -1068,7 +1241,7 @@
     {
       "type": "stat",
       "title": "Rated helpful",
-      "id": 24,
+      "id": 28,
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -1078,7 +1251,7 @@
         "h": 5,
         "w": 6,
         "x": 6,
-        "y": 40
+        "y": 49
       },
       "fieldConfig": {
         "defaults": {
@@ -1130,7 +1303,7 @@
     {
       "type": "stat",
       "title": "Ratings",
-      "id": 25,
+      "id": 29,
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -1140,7 +1313,7 @@
         "h": 5,
         "w": 6,
         "x": 12,
-        "y": 40
+        "y": 49
       },
       "fieldConfig": {
         "defaults": {
@@ -1184,7 +1357,7 @@
     {
       "type": "stat",
       "title": "Diagnoses",
-      "id": 26,
+      "id": 30,
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -1194,7 +1367,7 @@
         "h": 5,
         "w": 6,
         "x": 18,
-        "y": 40
+        "y": 49
       },
       "fieldConfig": {
         "defaults": {
@@ -1238,20 +1411,20 @@
     {
       "type": "row",
       "title": "Process",
-      "id": 27,
+      "id": 31,
       "collapsed": false,
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 45
+        "y": 54
       },
       "panels": []
     },
     {
       "type": "timeseries",
       "title": "Heap in use",
-      "id": 28,
+      "id": 32,
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -1261,7 +1434,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 46
+        "y": 55
       },
       "fieldConfig": {
         "defaults": {
@@ -1301,7 +1474,7 @@
     {
       "type": "timeseries",
       "title": "Goroutines",
-      "id": 29,
+      "id": 33,
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -1311,7 +1484,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 46
+        "y": 55
       },
       "fieldConfig": {
         "defaults": {
@@ -1351,7 +1524,7 @@
     {
       "type": "timeseries",
       "title": "CPU",
-      "id": 30,
+      "id": 34,
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -1361,7 +1534,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 46
+        "y": 55
       },
       "fieldConfig": {
         "defaults": {
@@ -1401,20 +1574,20 @@
     {
       "type": "row",
       "title": "Traces and logs",
-      "id": 31,
+      "id": 35,
       "collapsed": false,
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 54
+        "y": 63
       },
       "panels": []
     },
     {
       "type": "table",
       "title": "Recent API traces",
-      "id": 32,
+      "id": 36,
       "datasource": {
         "type": "tempo",
         "uid": "tempo"
@@ -1423,7 +1596,7 @@
         "h": 10,
         "w": 12,
         "x": 0,
-        "y": 55
+        "y": 64
       },
       "targets": [
         {
@@ -1442,7 +1615,7 @@
     {
       "type": "logs",
       "title": "Logs (click a trace_id to open the trace)",
-      "id": 33,
+      "id": 37,
       "datasource": {
         "type": "loki",
         "uid": "loki"
@@ -1451,7 +1624,7 @@
         "h": 10,
         "w": 12,
         "x": 12,
-        "y": 55
+        "y": 64
       },
       "options": {
         "showTime": true,

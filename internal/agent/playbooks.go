@@ -67,7 +67,7 @@ var playbooks = []playbook{
 			p, _ := f.any(func(p fakepsp.Payment) bool { return p.Recurring && p.DeclineCode == "54" })
 			from, to := p.CreatedAt.Add(-4*24*time.Hour), p.CreatedAt
 			add("search_logs", fmt.Sprintf(`{"service":"card-updater","from":%q,"to":%q}`, rfc(from), rfc(to)),
-				a.PSP.SearchLogs(fakepsp.LogQuery{Service: "card-updater", From: from, To: to, Limit: 20}), nil)
+				a.logs(fakepsp.LogQuery{Service: "card-updater", From: from, To: to, Limit: 20}), nil)
 		},
 	},
 	{
@@ -85,7 +85,7 @@ var playbooks = []playbook{
 			st, err := a.PSP.ProviderStatus(p.Acquirer, from, to)
 			add("provider_status", fmt.Sprintf(`{"acquirer":%q,"from":%q,"to":%q}`, p.Acquirer, rfc(from), rfc(to)), st, err)
 			add("search_logs", fmt.Sprintf(`{"service":"status-poller","query":%q,"from":%q,"to":%q}`, p.Acquirer, rfc(from), rfc(to)),
-				a.PSP.SearchLogs(fakepsp.LogQuery{Service: "status-poller", Query: p.Acquirer, From: from, To: to, Limit: 20}), nil)
+				a.logs(fakepsp.LogQuery{Service: "status-poller", Query: p.Acquirer, From: from, To: to, Limit: 20}), nil)
 		},
 	},
 	{
@@ -122,10 +122,10 @@ var playbooks = []playbook{
 		fetch: func(a *Agent, f *facts, add addFunc) {
 			for _, m := range f.merchants {
 				add("search_logs", fmt.Sprintf(`{"merchant_id":%q,"query":"csp violation"}`, m.ID),
-					a.PSP.SearchLogs(fakepsp.LogQuery{Merchant: m.ID, Query: "csp violation", Limit: 5}), nil)
+					a.logs(fakepsp.LogQuery{Merchant: m.ID, Query: "csp violation", Limit: 5}), nil)
 			}
 			add("search_logs", `{"service":"threeds-service","query":"provider"}`,
-				a.PSP.SearchLogs(fakepsp.LogQuery{Service: "threeds-service", Query: "provider switched", Limit: 5}), nil)
+				a.logs(fakepsp.LogQuery{Service: "threeds-service", Query: "provider switched", Limit: 5}), nil)
 		},
 	},
 	{
@@ -137,7 +137,7 @@ var playbooks = []playbook{
 		fetch: func(a *Agent, f *facts, add addFunc) {
 			for _, m := range f.merchants {
 				add("search_logs", fmt.Sprintf(`{"merchant_id":%q,"service":"webhook-dispatcher"}`, m.ID),
-					a.PSP.SearchLogs(fakepsp.LogQuery{Merchant: m.ID, Service: "webhook-dispatcher", Limit: 10}), nil)
+					a.logs(fakepsp.LogQuery{Merchant: m.ID, Service: "webhook-dispatcher", Limit: 10}), nil)
 			}
 		},
 	},

@@ -365,7 +365,7 @@ func (s *Server) diagnose(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, "diagnose", err)
 		return
 	}
-	reply, changed := workflow.SafeReply(d.Structured.MerchantReply)
+	reply, changed := workflow.SafeReply(d.Structured.MerchantReply, agent.Refunded(s.PSP, req.Ticket))
 	if len(changed) > 0 {
 		slog.InfoContext(r.Context(), "server: merchant reply sanitized", "changes", changed)
 	}

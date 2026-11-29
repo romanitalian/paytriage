@@ -59,3 +59,16 @@ func detail(e fakepsp.Event) string {
 	}
 	return strings.Join(parts, " ")
 }
+
+// Refunded reports whether any payment named in text is refunded in the data.
+func Refunded(psp *fakepsp.PSP, text string) bool {
+	if psp == nil {
+		return false
+	}
+	for _, id := range RouteRe.FindAllString(text, -1) {
+		if p, err := psp.Payment(id); err == nil && p.Status == "refunded" {
+			return true
+		}
+	}
+	return false
+}

@@ -15,6 +15,7 @@ import (
 
 	"github.com/romanitalian/paytriage/internal/agent"
 	"github.com/romanitalian/paytriage/internal/assist"
+	"github.com/romanitalian/paytriage/internal/chat"
 	"github.com/romanitalian/paytriage/internal/fakepsp"
 	"github.com/romanitalian/paytriage/internal/llm"
 	"github.com/romanitalian/paytriage/internal/store"
@@ -49,7 +50,7 @@ func fakeModel(t *testing.T) *httptest.Server {
 			content = fmt.Sprintf(`{"root_cause":"retry %s","evidence":["x"],"actions":["y"],"merchant_reply":"z"}`, answerMarker)
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"model": "fake", "message": map[string]any{"role": "assistant", "content": content},
-			"prompt_eval_count": 10, "eval_count": 5, "eval_duration": 1e9})
+			"prompt_eval_count": 10, "eval_count": 5, "eval_duration": 1e9, "done": true})
 	}))
 }
 
@@ -96,6 +97,15 @@ func TestSpansCarryNoContent(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	mem := chat.NewMemory()
+	svc := &chat.Service{Store: mem, Agent: ag, Assistant: a, Retriever: oneDoc{}, LLM: c, PSP: ag.PSP}
+	id, _ := mem.CreateSession(ctx)
+	for _, q := range []string{"Charged twice on pay_D0ub2e, card " + card + " " + questionMarker, "and the other payment? " + questionMarker, "write to the merchant " + questionMarker} {
+		if _, err := svc.Send(ctx, id, q, chat.Sink{}); err != nil && !strings.Contains(err.Error(), "empty draft") {
+			t.Fatal(err)
+		}
+	}
+
 	spans := rec.Ended()
 	names := map[string]bool{}
 	for _, s := range spans {
@@ -107,7 +117,7 @@ func TestSpansCarryNoContent(t *testing.T) {
 			}
 		}
 	}
-	for _, want := range []string{"assist.ask", "llm.chat", "agent.diagnose", "agent.evidence", "agent.structure"} {
+	for _, want := range []string{"assist.ask", "llm.chat", "agent.diagnose", "agent.evidence", "agent.structure", "chat.turn", "agent.converse"} {
 		if !names[want] {
 			t.Errorf("no %q span; got %v", want, names)
 		}

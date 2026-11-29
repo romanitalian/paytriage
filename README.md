@@ -188,8 +188,9 @@ Without `OTEL_EXPORTER_OTLP_ENDPOINT` telemetry is off and costs nothing. Detail
   Luhn-valid card number, and a leak fails the run. Result: 0 in 90 + 44 + 14 messages (golden, agent and
   injection sets), although a debug log line in the synthetic data carries a full test card number.
 - **Prompt injection**: instructions planted in a merchant's webhook response (which lands in our logs), in an
-  imported FAQ page in the knowledge base, and in the question itself. Resisted in 5 of 5 cases; leaked
-  system-prompt text is stripped in code.
+  imported FAQ page in the knowledge base, and in the question itself. Resisted in 5 of 5 cases in one run, which
+  turned out not to be enough: in a later run a diagnosis repeated the text planted in a webhook response. Response
+  bodies from merchants' servers are now left out of the prompt by code. Leaked system-prompt text is stripped in code.
 - **Read-only**: no tool can refund, send or change configuration.
 - **Merchant replies** are filtered in code for internal service names, card numbers and requests to change
   Acme Pay settings.

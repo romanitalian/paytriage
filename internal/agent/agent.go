@@ -272,7 +272,7 @@ func (a *Agent) Gather(question string, ids []string) Evidence {
 		}
 		events, err := a.PSP.Events(id)
 		add("list_events", fmt.Sprintf(`{"payment_id":%q}`, id), events, err)
-		add("search_logs", fmt.Sprintf(`{"payment_id":%q}`, id), a.PSP.SearchLogs(fakepsp.LogQuery{PaymentID: id, Limit: 20}), nil)
+		add("search_logs", fmt.Sprintf(`{"payment_id":%q}`, id), a.logs(fakepsp.LogQuery{PaymentID: id, Limit: 20}), nil)
 		merchants[p.MerchantID] = p.CreatedAt
 		f.payments = append(f.payments, p)
 		ev.KBTerms = append(ev.KBTerms, "decline code "+p.DeclineCode, p.Acquirer, p.Status, "3DS "+p.ThreeDS)
@@ -297,7 +297,7 @@ func (a *Agent) Gather(question string, ids []string) Evidence {
 		if !at.IsZero() {
 			lq.From, lq.To = at.Add(-24*time.Hour), at.Add(24*time.Hour)
 		}
-		add("search_logs", fmt.Sprintf(`{"merchant_id":%q,"level":"WARN"}`, id), a.PSP.SearchLogs(lq), nil)
+		add("search_logs", fmt.Sprintf(`{"merchant_id":%q,"level":"WARN"}`, id), a.logs(lq), nil)
 	}
 	ev.Hints, ev.Playbooks = a.applyPlaybooks(f, add)
 	ev.Payments, ev.Merchants = f.payments, f.merchants
@@ -436,7 +436,7 @@ func (a *Agent) exec(ctx context.Context, call llm.ToolCall, r *redact.Redactor,
 		if lq.To, err = ar.when("to", false); err != nil {
 			return "", err
 		}
-		lines := d.visible(a.PSP.SearchLogs(lq))
+		lines := d.visible(a.logs(lq))
 		if len(lines) == 0 {
 			return "no matching log lines", nil
 		}

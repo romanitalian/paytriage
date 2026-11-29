@@ -33,7 +33,7 @@ const (
 
 const (
 	maxLogLines = 6
-	maxLineLen  = 220
+	maxLineLen  = 400
 )
 
 // FactsFrom turns fetched evidence into fact lines. clean redacts one line.
@@ -168,6 +168,12 @@ func paymentLine(p fakepsp.Payment) string {
 		key = "none"
 	}
 	s := fmt.Sprintf("payment %s: merchant %s, %d.%02d %s, acquirer %s, status %s", p.ID, p.MerchantID, p.Amount/100, p.Amount%100, p.Currency, p.Acquirer, p.Status)
+	switch p.Status { // what the status means for money, so that it is not guessed
+	case "captured":
+		s += " (the customer was charged; whether the merchant was paid out is not known here)"
+	case "declined", "abandoned":
+		s += " (the customer was not charged)"
+	}
 	if p.DeclineCode != "" {
 		s += fmt.Sprintf(", decline code %s (raw %s)", p.DeclineCode, p.RawCode)
 	}

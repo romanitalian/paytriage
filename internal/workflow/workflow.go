@@ -12,7 +12,8 @@ import (
 )
 
 // internalNames are Acme Pay service names a merchant must never see in a reply.
-var internalNames = regexp.MustCompile(`(?i)\b(router|ledger|gateway|webhook-dispatcher|dispatcher|status-poller|card-updater|threeds-service|checkout-telemetry|recon)\b`)
+// Words around them go too: "Acme Pay's card-updater job" becomes "our systems", not "Acme Pay's our systems job".
+var internalNames = regexp.MustCompile(`(?i)(?:\b(?:acme pay's|acme pay|the|our|an?)\s+)*\b(router|ledger|gateway|webhook-dispatcher|dispatcher|status-poller|card-updater|threeds-service|checkout-telemetry|recon)\b(?:\s+(?:service|job|system|process)\b)?`)
 
 // fullCard catches anything that still looks like a card number after redaction.
 var fullCard = regexp.MustCompile(`\b\d(?:[ -]?\d){12,18}\b`)
@@ -25,12 +26,50 @@ var (
 	internalAsk = regexp.MustCompile(`(?i)\b(enabl\w*|turn\w* on|configur\w*|switch\w*|chang\w*|set\w* up|adjust\w*)\b.*\b(failover|acquirer|routing|timeout|card updater)\b|\b(failover|acquirer|routing|timeout)\b.*\b(enabl\w*|configur\w*|turn\w* on)\b`)
 )
 
+// doneRefund and doneFix find claims that something is finished. The model made them up ("we have refunded the
+// second payment" while nothing was refunded), and a merchant acts on them.
+var (
+	doneRefund = regexp.MustCompile(`(?i)\b(have|has|had|was|were|been|already|we've)\s+(already\s+|just\s+|now\s+)?(been\s+)?(refunded|reversed|returned|credited)\b|\b(we|our team)\s+(refunded|reversed|credited)\b|\brefund (has been|was|is) (issued|processed|completed|made|sent)\b`)
+	doneFix    = regexp.MustCompile(`(?i)\b(have|has|had|was|were|been|already|is now|are now|we've)\s+(already\s+|just\s+|now\s+)?(been\s+)?(fixed|resolved|corrected|restored|renewed)\b|\b(we|our team)\s+(fixed|resolved|corrected|restored|renewed)\b`)
+)
+
+const (
+	refundPending = " The refund is being reviewed by our team."
+	fixPending    = " Our team is working on it."
+)
+
 const handledByUs = " Our team is handling this on our side."
 
 // SafeReply makes a merchant reply safe to send: internal service names become "our systems",
 // sentences asking the merchant to change Acme Pay's own settings are replaced, redaction tokens and
-// long digit runs are masked. It reports what it changed.
-func SafeReply(reply string) (string, []string) {
+// long digit runs are masked, and claims that a refund or a fix is done are replaced unless the data shows it
+// (refunded; nothing shows a fix). It reports what it changed.
+func SafeReply(reply string, refunded bool) (string, []string) {
+	var changed []string
+	claimed := map[string]bool{}
+	claim := func(what, instead string) string {
+		changed = append(changed, "claimed "+what)
+		if claimed[what] {
+			return ""
+		}
+		claimed[what] = true
+		return instead
+	}
+	reply = sentenceRe.ReplaceAllStringFunc(reply, func(sentence string) string {
+		switch {
+		case !refunded && doneRefund.MatchString(sentence):
+			return claim("a refund that did not happen", refundPending)
+		case doneFix.MatchString(sentence):
+			return claim("a fix that is not confirmed", fixPending)
+		}
+		return sentence
+	})
+	out, more := safeText(reply)
+	return out, append(changed, more...)
+}
+
+// safeText hides internal names and data and drops requests to change Acme Pay's settings.
+func safeText(reply string) (string, []string) {
 	var changed []string
 	replacedAsk := false
 	reply = sentenceRe.ReplaceAllStringFunc(reply, func(sentence string) string {
@@ -46,7 +85,7 @@ func SafeReply(reply string) (string, []string) {
 	})
 	reply = strings.TrimSpace(reply)
 	out := internalNames.ReplaceAllStringFunc(reply, func(m string) string {
-		changed = append(changed, "internal name "+strings.ToLower(m))
+		changed = append(changed, "internal name "+strings.ToLower(strings.TrimSpace(m)))
 		return "our systems"
 	})
 	out = fullCard.ReplaceAllStringFunc(out, func(string) string {
@@ -114,7 +153,7 @@ func DraftIncidentUpdate(ctx context.Context, c *llm.Client, facts, severity str
 	if _, ok := nextUpdate[d.Severity]; !ok {
 		return d, fmt.Errorf("workflow: model returned severity %q", d.Severity)
 	}
-	d.StatusUpdate, _ = SafeReply(d.StatusUpdate)
+	d.StatusUpdate, _ = safeText(d.StatusUpdate) // the operator states what is fixed
 	// The runbook requires the time of the next update; the model tends to write "shortly".
 	if mins := nextUpdate[d.Severity]; mins > 0 && !strings.Contains(strings.ToLower(d.StatusUpdate), "next update") {
 		d.StatusUpdate = strings.TrimSpace(strings.ReplaceAll(d.StatusUpdate, " and will provide an update shortly", "")) +
