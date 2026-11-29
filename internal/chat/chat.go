@@ -123,6 +123,19 @@ func (s *Service) session(id string) *live {
 	return l
 }
 
+// remember starts the session's redactor, continuing the numbering of what is stored.
+func (l *live) remember(ses store.Session, rows []store.ChatMessage) *redact.Redactor {
+	if r := l.r.Load(); r != nil {
+		return r
+	}
+	texts := []string{ses.Title, string(ses.State)}
+	for _, m := range rows {
+		texts = append(texts, m.Content, string(m.Payload))
+	}
+	l.r.CompareAndSwap(nil, redact.Continue(unescape(texts)...))
+	return l.r.Load()
+}
+
 // restore fills values back in for display; after a restart tokens stay tokens.
 func (l *live) restore(text string) string {
 	if r := l.r.Load(); r != nil {
@@ -139,6 +152,15 @@ func (s *Service) WithIdle(id string, f func() error) error {
 	}
 	defer l.turn.Unlock()
 	return f()
+}
+
+// Rename sets the session's title, redacted like everything else.
+func (s *Service) Rename(ctx context.Context, id, title string) error {
+	ses, rows, err := s.Store.GetSession(ctx, id)
+	if err != nil {
+		return err
+	}
+	return s.Store.RenameSession(ctx, id, s.session(id).remember(ses, rows).Redact(title))
 }
 
 // Forget drops what is kept in memory about a deleted session.
@@ -233,13 +255,7 @@ func (s *Service) Send(ctx context.Context, id, text string, sink Sink) (Message
 	if err := json.Unmarshal(ses.State, &t.st); err != nil {
 		return Message{}, fmt.Errorf("chat: state: %w", err)
 	}
-	if l.r.Load() == nil {
-		texts := []string{ses.Title, string(ses.State)}
-		for _, m := range rows {
-			texts = append(texts, m.Content, string(m.Payload))
-		}
-		l.r.Store(redact.Continue(unescape(texts)...))
-	}
+	l.remember(ses, rows)
 	t.text = t.clean(strings.TrimSpace(text))
 	if redact.ContainsPAN(t.text) {
 		return Message{}, assist.ErrPANLeak

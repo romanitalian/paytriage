@@ -22,6 +22,7 @@ import (
 
 	"github.com/romanitalian/paytriage/internal/agent"
 	"github.com/romanitalian/paytriage/internal/assist"
+	"github.com/romanitalian/paytriage/internal/chat"
 	"github.com/romanitalian/paytriage/internal/fakepsp"
 	"github.com/romanitalian/paytriage/internal/llm"
 	"github.com/romanitalian/paytriage/internal/obs"
@@ -97,7 +98,9 @@ func (m *memAnswers) Quality(context.Context, int) ([]store.QualityDay, error) {
 
 func newTestServer(asker Asker) (*Server, *memAnswers) {
 	mem := &memAnswers{rows: map[string]store.AnswerRow{}, fb: map[string]bool{}}
+	ses := chat.NewMemory()
 	return &Server{
+		Sessions: ses, Chat: &chat.Service{Store: ses, PSP: fakepsp.Generate(42)},
 		Asker: asker, Diagnoser: fakeDiag{}, Answers: mem, PSP: fakepsp.Generate(42),
 		Incident: func(_ context.Context, facts, _ string) (workflow.IncidentDraft, error) {
 			return workflow.IncidentDraft{Severity: "SEV2", StatusUpdate: "[SEV2] PLN declines — " + facts, HandoverNote: "none known"}, nil
@@ -134,17 +137,20 @@ func TestContractRoutes(t *testing.T) {
 	n := 0
 	for path, ops := range spec.Paths {
 		for method := range ops {
+			if method == "parameters" {
+				continue
+			}
 			n++
 			req := httptest.NewRequestWithContext(context.Background(), strings.ToUpper(method), param.ReplaceAllString(path, "x"), strings.NewReader("{}"))
 			rec := httptest.NewRecorder()
 			h.ServeHTTP(rec, req)
-			if rec.Code == http.StatusMethodNotAllowed || (rec.Code == http.StatusNotFound && !strings.Contains(rec.Body.String(), "unknown answer")) {
+			if rec.Code == http.StatusMethodNotAllowed || (rec.Code == http.StatusNotFound && !strings.Contains(rec.Body.String(), "unknown ")) {
 				t.Errorf("%s %s is in the contract but not routed (%d)", strings.ToUpper(method), path, rec.Code)
 			}
 		}
 	}
-	if n != 11 {
-		t.Fatalf("contract has %d operations, test expects 11", n)
+	if n != 17 {
+		t.Fatalf("contract has %d operations, test expects 17", n)
 	}
 }
 

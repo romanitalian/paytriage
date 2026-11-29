@@ -28,6 +28,7 @@ document.querySelectorAll("nav button").forEach((b) =>
   b.addEventListener("click", () => {
     document.querySelectorAll("nav button").forEach((x) => x.classList.toggle("active", x === b));
     document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t.id === "tab-" + b.dataset.tab));
+    if (b.dataset.tab === "chat") loadSessions();
     if (b.dataset.tab === "gaps") loadGaps();
     if (b.dataset.tab === "quality") loadQuality();
   })
@@ -101,37 +102,40 @@ async function busy(button, status, label, fn) {
   }
 }
 
-// Feedback widget: 👍 / 👎 + optional reason, and a link to export the answer as a golden-set case.
-function renderFeedback(target, answerId) {
-  const box = document.querySelector(`.feedback[data-target="${target}"]`);
+// Feedback widget: helpful / not helpful + optional reason, and a link to export the answer as a golden-set case.
+function renderFeedback(box, answerId) {
   box.replaceChildren();
   if (!answerId) {
-    box.append(el("span", "Not stored (database unavailable) — rating disabled.", "muted"));
+    box.append(el("span", "Not stored (database unavailable), so it cannot be rated.", "muted"));
     return;
   }
   const reason = el("input");
   reason.placeholder = "What was wrong or missing? (optional)";
+  reason.setAttribute("aria-label", "What was wrong or missing");
   reason.maxLength = 1000;
   const status = el("span", "", "status");
   const send = (helpful) => async () => {
     try {
       await api("POST", "/v1/feedback", { answer_id: answerId, helpful, reason: reason.value });
       status.className = "status ok";
-      status.textContent = helpful ? "Thanks — marked helpful." : "Thanks — added to knowledge gaps.";
+      status.textContent = helpful ? "Thanks, marked helpful." : "Thanks, added to knowledge gaps.";
     } catch (e) {
       status.className = "status err";
       status.textContent = e.message;
     }
   };
-  const up = el("button", "Helpful", "ghost");
-  const down = el("button", "Not helpful", "ghost");
-  up.type = down.type = "button";
-  up.addEventListener("click", send(true));
-  down.addEventListener("click", send(false));
-  const golden = el("a", "Export as eval case");
+  const up = button("Helpful", "ghost", send(true));
+  const down = button("Not helpful", "ghost", send(false));
+  const golden = el("a", "Export as eval case", "muted");
   golden.href = `/v1/answers/${encodeURIComponent(answerId)}/golden`;
-  golden.className = "muted";
   box.append(up, down, reason, status, golden);
+}
+
+function button(text, cls, onClick) {
+  const b = el("button", text, cls);
+  b.type = "button";
+  if (onClick) b.addEventListener("click", onClick);
+  return b;
 }
 
 async function copy(text, status) {
@@ -143,60 +147,300 @@ async function copy(text, status) {
   }
 }
 
-// ---------- Ticket ----------
-document.querySelectorAll("[data-example]").forEach((b) =>
-  b.addEventListener("click", () => ($("#ticket").value = b.dataset.example))
-);
+// ---------- Chat ----------
+const chat = { id: null, turn: null }; // turn: { id, text, controller, live, partial, steps, start } while a reply runs
 
-$("#ticket-form").addEventListener("submit", (ev) => {
-  ev.preventDefault();
-  const button = ev.submitter || $("#ticket-form button[type=submit]");
-  busy(button, $("#ticket-status"), "Diagnosing with the local model…", async () => {
-    const d = await api("POST", "/v1/diagnose", { ticket: $("#ticket").value });
-    $("#ticket-result").classList.remove("hidden");
-    $("#t-root").textContent = d.root_cause || "—";
-    const tbody = $("#t-timeline tbody");
-    tbody.replaceChildren(
-      ...(d.timeline || []).map((e) => {
-        const tr = el("tr");
-        tr.append(el("td", e.at.replace("T", " ").replace(/\.\d+Z$|Z$/, ""), "mono"), el("td", e.payment_id, "mono"), el("td", e.type), el("td", e.detail || "", "mono"));
-        return tr;
+const path = (id, rest = "") => `/v1/sessions/${encodeURIComponent(id)}${rest}`;
+
+async function loadSessions() {
+  try {
+    const list = await api("GET", "/v1/sessions");
+    $("#c-list").replaceChildren(
+      ...list.map((s) => {
+        const li = el("li");
+        const b = button(s.title || "Untitled", "session" + (s.id === chat.id ? " active" : ""), () => openSession(s.id));
+        b.append(el("span", new Date(s.updated_at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }), "muted"));
+        if (s.id === chat.id) b.setAttribute("aria-current", "true");
+        li.append(b);
+        return li;
       })
     );
-    if (!d.timeline || d.timeline.length === 0) tbody.replaceChildren(el("tr", null)), tbody.firstChild.append(el("td", "No payment id in the ticket — merchant-level diagnosis.", "muted"));
-    fillList($("#t-evidence"), d.evidence);
-    fillList($("#t-actions"), d.actions);
-    renderSources($("#t-sources"), d.sources, d.cited);
-    renderCited($("#t-text"), d.text, $("#t-sources"));
-    $("#t-steps").replaceChildren(...(d.steps || []).map((s) => el("li", `${s.auto ? "[auto] " : ""}${s.tool} ${s.args}${s.error ? " — error: " + s.error : ""}`)));
-    $("#t-playbooks").textContent = d.playbooks && d.playbooks.length ? "Playbooks applied: " + d.playbooks.join(", ") : "No playbook matched.";
-    $("#t-reply").value = d.merchant_reply || "";
-    renderFeedback("ticket", d.id);
-  });
-});
-$("#t-copy").addEventListener("click", () => copy($("#t-reply").value, $("#t-copy-status")));
+    $("#c-empty").classList.toggle("hidden", list.length > 0);
+  } catch (e) {
+    $("#c-empty").textContent = e.message;
+    $("#c-empty").classList.remove("hidden");
+  }
+}
 
-// ---------- Ask ----------
-$("#ask-form").addEventListener("submit", (ev) => {
+function showHead(title) {
+  $("#c-head").classList.toggle("hidden", !chat.id);
+  $("#c-title").textContent = title || "";
+  $("#c-title").classList.remove("hidden");
+  $("#c-rename").classList.add("hidden");
+  const tools = $("#c-tools");
+  tools.replaceChildren(
+    button("Rename", "ghost", () => {
+      $("#c-name").value = $("#c-title").textContent;
+      $("#c-title").classList.add("hidden");
+      $("#c-rename").classList.remove("hidden");
+      $("#c-name").focus();
+    }),
+    button("Delete", "ghost", () => {
+      tools.replaceChildren(
+        el("span", "Delete this conversation for good?", "muted"),
+        button("Delete", "danger", deleteSession),
+        button("Keep", "ghost", () => showHead($("#c-title").textContent))
+      );
+    })
+  );
+}
+
+function composer(followUp) {
+  $("#c-label").textContent = followUp ? "Follow-up" : "Merchant's message or a question";
+  $("#c-text").placeholder = followUp ? "Was the customer charged? What about the second payment? Write a short reply to the merchant." : "Hi, payment pay_7Hq2 failed for our customer last night, can you tell us why?";
+  $("#c-text").rows = followUp ? 2 : 3;
+  $("#c-examples").classList.toggle("hidden", followUp);
+}
+
+function newSession(text) {
+  chat.id = null;
+  history.replaceState(null, "", location.pathname);
+  showHead("");
+  $("#c-log").replaceChildren();
+  composer(false);
+  setStatus("");
+  $("#c-text").value = text || "";
+  $("#c-text").focus();
+  loadSessions();
+}
+
+async function openSession(id) {
+  try {
+    const s = await api("GET", path(id));
+    chat.id = id;
+    history.replaceState(null, "", "#" + id);
+    showHead(s.title);
+    composer(true);
+    const running = chat.turn && chat.turn.id === id;
+    renderLog(s.messages, running);
+    if (running) attachLive();
+    if (!chat.turn) setStatus("");
+    loadSessions();
+  } catch (e) {
+    newSession();
+    setStatus(e.message, "err");
+  }
+}
+
+async function deleteSession() {
+  try {
+    await api("DELETE", path(chat.id));
+    newSession();
+  } catch (e) {
+    showHead($("#c-title").textContent);
+    setStatus(e.message, "err");
+  }
+}
+
+function setStatus(text, cls) {
+  $("#c-status").className = "status" + (cls ? " " + cls : "");
+  $("#c-status").textContent = text;
+}
+
+function renderLog(messages, running) {
+  const log = $("#c-log");
+  log.replaceChildren();
+  messages.forEach((m, i) => {
+    if (m.role === "user") {
+      log.append(userBubble(m.text));
+      const next = messages[i + 1];
+      if ((!next || next.role === "user") && !(running && !next)) log.append(note("No reply was stored. Send the message again."));
+    } else log.append(replyCard(m, i > 0 ? messages[i - 1].text : ""));
+  });
+  scrollDown();
+}
+
+function userBubble(text) {
+  const d = el("div", null, "msg user");
+  d.append(el("span", "You", "who"), el("div", text, "answer"));
+  return d;
+}
+
+const note = (text) => el("p", text, "muted note");
+
+function scrollDown() {
+  const last = $("#c-log").lastElementChild;
+  if (last) last.scrollIntoView({ block: last.classList.contains("live") ? "nearest" : "start" });
+}
+
+const kinds = { diagnosis: "Diagnosis", answer: "Answer", merchant_reply: "Draft for the merchant", out_of_case: "Another case" };
+
+function replyCard(m, question) {
+  const p = m.payload || {};
+  const card = el("div", null, "msg card reply");
+  const who = el("span", kinds[m.kind] || "Answer", "who");
+  if (m.status === "stopped") who.append(el("span", "stopped", "badge"));
+  if (p.latency_ms) who.append(el("span", ` ${Math.round(p.latency_ms / 1000)} s`, "muted"));
+  card.append(who);
+
+  if (m.status === "failed") {
+    card.append(note("The answer failed. Send the message again."));
+    return card;
+  }
+  if (p.root_cause) card.append(el("p", p.root_cause, "root"));
+  const sources = el("ol", null, "sources");
+  renderSources(sources, p.sources, p.cited);
+
+  if (m.kind === "merchant_reply") {
+    card.append(draft(m.text));
+  } else {
+    const text = el("div", null, "answer");
+    renderCited(text, m.text || (m.status === "stopped" ? "(stopped before any text)" : ""), sources);
+    card.append(text);
+  }
+  if (p.merchant_reply) card.append(fold("Draft for the merchant", draft(p.merchant_reply)));
+  if (p.timeline && p.timeline.length) card.append(fold("Timeline", timelineTable(p.timeline)));
+  if (p.sources && p.sources.length) card.append(fold(`Sources (${(p.cited || []).length} cited)`, sources));
+  if (p.steps && p.steps.length) {
+    const ol = el("ol", null, "mono");
+    ol.append(...p.steps.map((s) => el("li", `${s.auto ? "[auto] " : ""}${s.tool} ${s.args}${s.error ? " (error: " + s.error + ")" : ""}`)));
+    const box = el("div");
+    if (p.playbooks && p.playbooks.length) box.append(note("Playbooks: " + p.playbooks.join(", ")));
+    box.append(ol);
+    card.append(fold(`Data looked up (${p.steps.length})`, box));
+  }
+  if (m.kind === "out_of_case" && p.outside && p.outside.length) {
+    const row = el("div", null, "row");
+    row.append(button("Start a new conversation", "", () => newSession(question)));
+    card.append(row);
+  }
+  if (p.shortened) card.append(note("Older messages are shortened in the assistant's context; the case facts are kept."));
+  if (m.answer_id) {
+    const fb = el("div", null, "feedback");
+    renderFeedback(fb, m.answer_id);
+    card.append(fb);
+  }
+  return card;
+}
+
+function fold(title, content) {
+  const d = el("details");
+  d.append(el("summary", title), content);
+  return d;
+}
+
+// Only drafts can be copied for the merchant: they are filtered, chat text is not.
+function draft(text) {
+  const box = el("div");
+  const area = el("textarea");
+  area.rows = Math.min(12, 2 + Math.ceil(text.length / 70));
+  area.value = text;
+  area.setAttribute("aria-label", "Draft for the merchant");
+  const status = el("span", "", "status");
+  const row = el("div", null, "row");
+  row.append(button("Copy draft", "ghost", () => copy(area.value, status)), status, el("span", "No internal names, card masked. Check it before sending.", "muted"));
+  box.append(area, row);
+  return box;
+}
+
+function timelineTable(entries) {
+  const t = el("table"), head = el("tr"), body = el("tbody"), th = el("thead");
+  for (const h of ["Time (UTC)", "Payment", "Event", "Detail"]) head.append(el("th", h));
+  th.append(head);
+  for (const e of entries) {
+    const tr = el("tr");
+    tr.append(el("td", e.at.replace("T", " ").replace(/\.\d+Z$|Z$/, ""), "mono"), el("td", e.payment_id, "mono"), el("td", e.type), el("td", e.detail || "", "mono"));
+    body.append(tr);
+  }
+  t.append(th, body);
+  return t;
+}
+
+// attachLive shows the running reply at the end of the log.
+function attachLive() {
+  const t = chat.turn;
+  t.live = el("div", null, "msg card reply live");
+  t.stepEl = el("p", t.steps.length ? "Looked up: " + t.steps.join(", ") : "", "muted note");
+  t.textEl = el("div", t.partial || "", "answer");
+  t.live.setAttribute("aria-busy", "true");
+  t.live.append(el("span", "Answering…", "who"), t.stepEl, t.textEl);
+  $("#c-log").append(t.live);
+  scrollDown();
+}
+
+const shown = (t) => chat.turn === t && chat.id === t.id;
+
+$("#c-form").addEventListener("submit", async (ev) => {
   ev.preventDefault();
-  const button = ev.submitter || $("#ask-form button[type=submit]");
-  busy(button, $("#ask-status"), "Answering…", async () => {
-    $("#ask-result").classList.remove("hidden");
-    $("#a-sources").replaceChildren();
-    $("#a-text").textContent = "";
-    const a = await askStream($("#question").value, (partial) => ($("#a-text").textContent = partial));
-    renderSources($("#a-sources"), a.sources, a.cited);
-    renderCited($("#a-text"), a.text, $("#a-sources"));
-    renderFeedback("ask", a.id);
-  });
+  const text = $("#c-text").value.trim();
+  if (!text || chat.turn) return;
+  const t = { id: chat.id, controller: new AbortController(), partial: "", steps: [], start: Date.now() };
+  chat.turn = t;
+  $("#c-send").disabled = true;
+  $("#c-stop").classList.remove("hidden");
+  const tick = setInterval(() => setStatus(`Answering with the local model… ${Math.round((Date.now() - t.start) / 1000)} s`), 1000);
+  setStatus("Answering with the local model…");
+  let failed = "";
+  try {
+    if (!t.id) t.id = chat.id = (await api("POST", "/v1/sessions")).id;
+    $("#c-text").value = "";
+    $("#c-examples").classList.add("hidden");
+    $("#c-log").append(userBubble(text));
+    attachLive();
+    await sendMessage(t, text);
+  } catch (e) {
+    if (e.name !== "AbortError") failed = e.message;
+    if (!t.accepted && !$("#c-text").value) $("#c-text").value = text;
+  } finally {
+    clearInterval(tick);
+    chat.turn = null;
+    $("#c-send").disabled = false;
+    $("#c-stop").classList.add("hidden");
+    // The server stores a stopped reply a moment after the connection closes.
+    if (t.controller.signal.aborted) await new Promise((r) => setTimeout(r, 400));
+    if (chat.id === t.id && t.id && t.accepted) await openSession(t.id);
+    else if (chat.id === t.id && t.live) t.live.remove();
+    setStatus(failed || (t.controller.signal.aborted ? "Stopped." : `Done in ${Math.round((Date.now() - t.start) / 1000)} s`), failed ? "err" : "");
+    $("#c-text").focus();
+  }
 });
 
-// askStream reads the server-sent events of /v1/ask/stream: "partial" updates, then "final" or "error".
-async function askStream(question, onPartial) {
-  const res = await fetch("/v1/ask/stream", {
+$("#c-stop").addEventListener("click", () => chat.turn && chat.turn.controller.abort());
+
+$("#c-text").addEventListener("keydown", (ev) => {
+  if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) {
+    ev.preventDefault();
+    $("#c-form").requestSubmit();
+  }
+});
+
+$("#c-new").addEventListener("click", () => newSession());
+
+$("#c-rename").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  try {
+    await api("PATCH", path(chat.id), { title: $("#c-name").value.trim() });
+    showHead($("#c-name").value.trim());
+    loadSessions();
+  } catch (e) {
+    setStatus(e.message, "err");
+  }
+});
+
+document.querySelectorAll("[data-example]").forEach((b) =>
+  b.addEventListener("click", () => {
+    $("#c-text").value = b.dataset.example;
+    $("#c-text").focus();
+  })
+);
+
+// sendMessage reads the server-sent events of one turn.
+async function sendMessage(t, text) {
+  const res = await fetch(path(t.id, "/messages"), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ question }),
+    body: JSON.stringify({ text }),
+    signal: t.controller.signal,
   });
   if (!res.ok || !res.body) {
     const data = await res.json().catch(() => ({}));
@@ -215,13 +459,31 @@ async function askStream(question, onPartial) {
       buf = buf.slice(cut + 2);
       const name = (block.match(/^event: (.+)$/m) || [])[1];
       const data = JSON.parse((block.match(/^data: (.*)$/m) || [, "{}"])[1]);
-      if (name === "partial") onPartial(data.text);
-      else if (name === "final") return data;
+      if (name === "accepted") {
+        t.accepted = true;
+        if (shown(t)) {
+          history.replaceState(null, "", "#" + t.id);
+          showHead(data.title);
+          loadSessions();
+        }
+      } else if (name === "step") {
+        t.steps.push(data.tool);
+        if (shown(t)) t.stepEl.textContent = "Looked up: " + t.steps.join(", ");
+      } else if (name === "partial") {
+        t.partial = data.text;
+        if (shown(t)) {
+          t.textEl.textContent = data.text;
+          scrollDown();
+        }
+      } else if (name === "final") return;
       else if (name === "error") throw new Error(data.error);
     }
   }
-  throw new Error("stream ended without an answer");
+  throw new Error("the connection closed before the answer was complete");
 }
+
+if (/^#ses_[a-z0-9]+$/.test(location.hash)) openSession(location.hash.slice(1));
+else newSession();
 
 // ---------- Incident ----------
 $("#incident-form").addEventListener("submit", (ev) => {
@@ -235,7 +497,7 @@ $("#incident-form").addEventListener("submit", (ev) => {
     $("#i-handover").value = r.handover_note;
     $("#i-next").textContent = r.next_update_minutes ? `Next update due in ${r.next_update_minutes} min.` : "SEV3: message the merchant directly, no status page.";
     fillList($("#i-similar"), (r.similar || []).map((s) => `${s.heading} — ${s.document_id}`));
-    renderFeedback("incident", r.id);
+    renderFeedback($("#i-feedback"), r.id);
   });
 });
 $("#i-copy").addEventListener("click", () => copy($("#i-update").value));

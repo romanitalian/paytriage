@@ -21,6 +21,7 @@ import (
 
 	"github.com/romanitalian/paytriage/internal/agent"
 	"github.com/romanitalian/paytriage/internal/assist"
+	"github.com/romanitalian/paytriage/internal/chat"
 	"github.com/romanitalian/paytriage/internal/fakepsp"
 	"github.com/romanitalian/paytriage/internal/llm"
 	"github.com/romanitalian/paytriage/internal/obs"
@@ -67,6 +68,9 @@ type Server struct {
 	Web       fs.FS        // static UI; nil = API only
 	Model     string
 	Metrics   *obs.Metrics // nil = no /metrics
+	Sessions  Sessions     // nil = no chat
+	Chat      *chat.Service
+	LocalOnly bool // refuse other host names (DNS rebinding)
 	// Ready checks dependencies for /readyz: component name → nil when healthy. nil = always ready.
 	Ready func(ctx context.Context) map[string]error
 }
@@ -82,6 +86,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/gaps", s.gaps)
 	mux.HandleFunc("GET /v1/quality", s.quality)
 	mux.HandleFunc("GET /v1/answers/{id}/golden", s.golden)
+	if s.Sessions != nil && s.Chat != nil {
+		s.sessionRoutes(mux)
+	}
 	mux.HandleFunc("GET /healthz", s.healthz)
 	mux.HandleFunc("GET /readyz", s.readyz)
 	if s.Web != nil {
@@ -96,6 +103,11 @@ func (s *Server) Handler() http.Handler {
 	h = otelhttp.NewHandler(h, "http", otelhttp.WithFilter(func(r *http.Request) bool {
 		return strings.HasPrefix(r.URL.Path, "/v1/")
 	}))
+	// Other sites may not change anything; they cannot read answers because of the same-origin policy.
+	h = http.NewCrossOriginProtection().Handler(h)
+	if s.LocalOnly {
+		h = localOnly(h)
+	}
 	return securityHeaders(h)
 }
 

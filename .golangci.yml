@@ -15,6 +15,10 @@ linters:
     gosec:
       excludes:
         - G104 # unchecked errors are covered by errcheck
+  exclusions:
+    rules:
+      - path: _test\.go
+        linters: [bodyclose] # test helpers close bodies in t.Cleanup
 
 formatters:
   enable:

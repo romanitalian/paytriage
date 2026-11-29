@@ -20,8 +20,8 @@
 
 ## 4. API and UI
 
-- [ ] 4.1 Session endpoints in the OpenAPI contract; streaming and cancellation; contract test
-- [ ] 4.2 Chat view: session list, messages, sources, stop button; cross-site protection
+- [x] 4.1 Session endpoints in the OpenAPI contract; streaming and cancellation; contract test
+- [x] 4.2 Chat view: session list, messages, sources, stop button; cross-site protection
 
 ## 5. Quality and safety
 

@@ -12,6 +12,7 @@ import (
 
 	"github.com/romanitalian/paytriage/internal/agent"
 	"github.com/romanitalian/paytriage/internal/assist"
+	"github.com/romanitalian/paytriage/internal/chat"
 	"github.com/romanitalian/paytriage/internal/obs"
 	"github.com/romanitalian/paytriage/internal/server"
 	"github.com/romanitalian/paytriage/internal/store"
@@ -55,9 +56,13 @@ func runServe(ctx context.Context, args []string) error {
 	metrics := obs.New(telemetry.Version())
 	gen.OnUsage = metrics.ObserveModel
 	psp := newPSP()
+	asker, diagnoser := &assist.Assistant{Retriever: ret, LLM: gen}, &agent.Agent{LLM: gen, PSP: psp, Retriever: ret}
 	s := &server.Server{
-		Asker:     &assist.Assistant{Retriever: ret, LLM: gen},
-		Diagnoser: &agent.Agent{LLM: gen, PSP: psp, Retriever: ret},
+		Asker:     asker,
+		Diagnoser: diagnoser,
+		Sessions:  st,
+		Chat:      &chat.Service{Store: st, Agent: diagnoser, Assistant: asker, Retriever: ret, LLM: gen, PSP: psp},
+		LocalOnly: !*allowRemote,
 		Answers:   st,
 		Retriever: ret,
 		Incident: func(ctx context.Context, facts, sev string) (workflow.IncidentDraft, error) {

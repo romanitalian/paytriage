@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: paytriage
-  version: 0.7.0
+  version: 0.8.0
   description: |
     Support workspace API (DESIGN §4.9). Local only: the server binds to localhost and has no accounts in v1.
     Read-only towards payments: nothing here sends, refunds or changes configuration.
@@ -133,6 +133,82 @@ paths:
             text/yaml:
               schema: { type: string }
         "404": { description: Unknown answer id }
+  /v1/sessions:
+    post:
+      summary: Start a chat session
+      operationId: createSession
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { type: object, required: [id], properties: { id: { type: string } } }
+    get:
+      summary: Chat sessions, most recently used first
+      operationId: listSessions
+      responses:
+        "200":
+          description: Sessions
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/Session" } }
+  /v1/sessions/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      summary: A session with its messages
+      operationId: getSession
+      responses:
+        "200":
+          description: Session
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SessionDetail" }
+        "404": { description: Unknown session id }
+    patch:
+      summary: Rename a session
+      operationId: renameSession
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [title], properties: { title: { type: string, minLength: 1, maxLength: 120 } } }
+      responses:
+        "204": { description: Renamed }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { description: Unknown session id }
+    delete:
+      summary: Delete a session with its messages, answers and ratings
+      operationId: deleteSession
+      responses:
+        "204": { description: Deleted }
+        "404": { description: Unknown session id }
+        "409": { description: The session is answering a message }
+  /v1/sessions/{id}/messages:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      summary: Send a message and stream the reply
+      description: |
+        Server-sent events: `accepted` (data `{"seq", "title"}`), any number of `step` (a tool finished) and `partial`
+        (data `{"text": reply so far}`), then one `final` (data = Message) or `error` (data `{"error"}`).
+        Closing the connection stops the reply; what was shown is kept as `stopped`.
+        Problems found before the message is accepted are JSON errors.
+      operationId: sendMessage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [text], properties: { text: { type: string, minLength: 1, maxLength: 8000 } } }
+      responses:
+        "200":
+          description: Event stream
+          content:
+            text/event-stream:
+              schema: { type: string }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { description: Unknown session id }
+        "409": { description: The session is answering another message }
   /healthz:
     get:
       summary: "Liveness: the process is up"
@@ -270,6 +346,53 @@ components:
         answer_id: { type: string }
         helpful: { type: boolean }
         reason: { type: string, maxLength: 1000 }
+    Session:
+      type: object
+      required: [id, title]
+      properties:
+        id: { type: string }
+        title: { type: string }
+        messages: { type: integer }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    SessionDetail:
+      type: object
+      required: [id, title, messages]
+      properties:
+        id: { type: string }
+        title: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        messages: { type: array, items: { $ref: "#/components/schemas/Message" } }
+    Message:
+      type: object
+      required: [seq, role, kind, text, status]
+      properties:
+        seq: { type: integer }
+        role: { type: string, enum: [user, assistant] }
+        kind: { type: string, enum: [message, diagnosis, answer, merchant_reply, out_of_case] }
+        text: { type: string, description: "Redacted values are restored only while the server that received them runs" }
+        status: { type: string, enum: [complete, stopped, failed] }
+        answer_id: { type: string, description: "For ratings and export" }
+        created_at: { type: string, format: date-time }
+        payload:
+          type: object
+          description: Present on replies
+          properties:
+            sources: { type: array, items: { $ref: "#/components/schemas/Source" } }
+            cited: { type: array, items: { type: integer } }
+            not_found: { type: boolean }
+            steps: { type: array, items: { $ref: "#/components/schemas/Step" } }
+            root_cause: { type: string }
+            evidence: { type: array, items: { type: string } }
+            actions: { type: array, items: { type: string } }
+            merchant_reply: { type: string, description: "Merchant-safe draft" }
+            playbooks: { type: array, items: { type: string } }
+            timeline: { type: array, items: { type: object } }
+            shortened: { type: integer, description: "Older turns shortened in the model's context" }
+            outside: { type: array, items: { type: string }, description: "Ids that belong to another case" }
+            latency_ms: { type: integer }
+            context_tokens: { type: integer, description: "Estimated prompt size" }
     GapGroup:
       type: object
       properties:

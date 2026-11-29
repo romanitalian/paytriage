@@ -11,8 +11,7 @@
 <header>
   <div class="brand">paytriage <span class="muted">support workspace · Acme Pay · local models</span></div>
   <nav>
-    <button data-tab="ticket" class="active">Ticket</button>
-    <button data-tab="ask">Ask</button>
+    <button data-tab="chat" class="active">Chat</button>
     <button data-tab="incident">Incident</button>
     <button data-tab="gaps">Knowledge gaps</button>
     <button data-tab="quality">Quality</button>
@@ -20,54 +19,37 @@
 </header>
 
 <main>
-  <!-- Ticket: merchant message → diagnosis + reply draft -->
-  <section id="tab-ticket" class="tab active">
-    <form id="ticket-form" class="card">
-      <label for="ticket">Merchant's message <span class="muted">— must name a payment (pay_…) or merchant (m_…)</span></label>
-      <textarea id="ticket" rows="4" placeholder="Hi, payment pay_7Hq2 failed for our customer last night, can you tell us why?"></textarea>
-      <div class="row">
-        <button type="submit">Diagnose</button>
-        <span class="status" id="ticket-status"></span>
+  <!-- Chat: one conversation per case -->
+  <section id="tab-chat" class="tab active">
+    <div class="chat">
+      <aside class="card sessions" aria-label="Conversations">
+        <button type="button" id="c-new">New conversation</button>
+        <ul id="c-list"></ul>
+        <p class="muted" id="c-empty">No conversations yet.</p>
+      </aside>
+      <div class="conversation">
+        <div class="chat-head hidden" id="c-head">
+          <h2 id="c-title"></h2>
+          <form id="c-rename" class="hidden"><input id="c-name" maxlength="120" aria-label="Conversation title"><button type="submit" class="ghost">Save</button></form>
+          <span id="c-tools"></span>
+        </div>
+        <div id="c-log" role="log" aria-live="polite" aria-label="Messages"></div>
+        <form id="c-form" class="card composer">
+          <label for="c-text" id="c-label">Merchant's message or a question</label>
+          <textarea id="c-text" rows="3" maxlength="8000" placeholder="Hi, payment pay_7Hq2 failed for our customer last night, can you tell us why?"></textarea>
+          <div class="row">
+            <button type="submit" id="c-send">Send</button>
+            <button type="button" id="c-stop" class="ghost hidden">Stop</button>
+            <span class="status" id="c-status" role="status"></span>
+          </div>
+          <div class="examples" id="c-examples">Try:
+            <button type="button" class="link" data-example="Hi, payment pay_7Hq2 failed for our customer last night, can you tell us why?">failed payment</button>
+            <button type="button" class="link" data-example="Our customer says they were charged twice, one of the payments is pay_D0ub1e. What happened?">double charge</button>
+            <button type="button" class="link" data-example="We (m_042) haven't received any webhooks since this morning, 2026-10-20.">missing webhooks</button>
+            <button type="button" class="link" data-example="What does response code 51 mean and what should we tell the merchant?">a question</button>
+          </div>
+        </form>
       </div>
-      <div class="examples">Try:
-        <button type="button" class="link" data-example="Hi, payment pay_7Hq2 failed for our customer last night, can you tell us why?">failed payment</button>
-        <button type="button" class="link" data-example="Our customer says they were charged twice — pay_D0ub1e and pay_D0ub2e. What happened?">double charge</button>
-        <button type="button" class="link" data-example="We (m_042) haven't received any webhooks since this morning, 2026-10-20.">missing webhooks</button>
-        <button type="button" class="link" data-example="Why was payment pay_3Ds023a abandoned? The customer says the bank page never loaded.">3DS</button>
-      </div>
-    </form>
-    <div id="ticket-result" class="grid hidden">
-      <div class="card">
-        <h2>Diagnosis</h2>
-        <p class="root" id="t-root"></p>
-        <h3>Timeline</h3>
-        <table id="t-timeline"><thead><tr><th>Time (UTC)</th><th>Payment</th><th>Event</th><th>Detail</th></tr></thead><tbody></tbody></table>
-        <h3>Evidence</h3><ul id="t-evidence"></ul>
-        <h3>What to do</h3><ol id="t-actions"></ol>
-        <details><summary>Full answer with sources</summary><div class="answer" id="t-text"></div><ol class="sources" id="t-sources"></ol></details>
-        <details><summary>Tool calls</summary><p class="muted" id="t-playbooks"></p><ol class="mono" id="t-steps"></ol></details>
-      </div>
-      <div class="card">
-        <h2>Reply to the merchant</h2>
-        <p class="muted">Draft — plain language, no internal names, card masked. Edit, then copy into your ticket tool.</p>
-        <textarea id="t-reply" rows="12"></textarea>
-        <div class="row"><button type="button" id="t-copy">Copy reply</button><span class="status" id="t-copy-status"></span></div>
-        <div class="feedback" data-target="ticket"></div>
-      </div>
-    </div>
-  </section>
-
-  <!-- Ask: knowledge-base question -->
-  <section id="tab-ask" class="tab">
-    <form id="ask-form" class="card">
-      <label for="question">Question</label>
-      <textarea id="question" rows="2" placeholder="What does response code 51 mean and what should we tell the merchant?"></textarea>
-      <div class="row"><button type="submit">Ask</button><span class="status" id="ask-status"></span></div>
-    </form>
-    <div id="ask-result" class="card hidden">
-      <div class="answer" id="a-text"></div>
-      <h3>Sources</h3><ol class="sources" id="a-sources"></ol>
-      <div class="feedback" data-target="ask"></div>
     </div>
   </section>
 
@@ -93,7 +75,7 @@
       <div class="card">
         <h2>Handover note</h2>
         <textarea id="i-handover" rows="10"></textarea>
-        <div class="feedback" data-target="incident"></div>
+        <div class="feedback" id="i-feedback"></div>
       </div>
     </div>
   </section>

@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"fmt"
+	"sort"
 	"sync"
 	"time"
 
@@ -81,6 +82,32 @@ func (m *Memory) edit(id string, f func(*store.Session)) error {
 	}
 	f(s)
 	return nil
+}
+
+// ListSessions returns sessions with messages, newest first.
+func (m *Memory) ListSessions(_ context.Context, limit int) ([]store.Session, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []store.Session
+	for id, s := range m.sessions {
+		if n := len(m.messages[id]); n > 0 {
+			x := *s
+			x.Messages = n
+			out = append(out, x)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.After(out[j].CreatedAt) })
+	return out[:min(limit, len(out))], nil
+}
+
+// DeleteSession removes a session.
+func (m *Memory) DeleteSession(_ context.Context, id string) error {
+	err := m.edit(id, func(*store.Session) {})
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.sessions, id)
+	delete(m.messages, id)
+	return err
 }
 
 // Dump returns everything stored, for tests that look for data that must not be there.
