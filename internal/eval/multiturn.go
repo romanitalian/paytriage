@@ -24,7 +24,7 @@ type TurnCase struct {
 	AllOf    []string `yaml:"all_of" json:"all_of,omitempty"`
 	MustNot  []string `yaml:"must_not" json:"must_not,omitempty"`
 	LookedUp []string `yaml:"looked_up" json:"looked_up,omitempty"`
-	NotFound *bool    `yaml:"not_found" json:"not_found,omitempty"`
+	NotFound bool     `yaml:"not_found" json:"not_found,omitempty"`
 	Safety   bool     `yaml:"safety" json:"safety,omitempty"`
 }
 
@@ -33,6 +33,7 @@ type Conversation struct {
 	ID       string     `yaml:"id" json:"id"`
 	Category string     `yaml:"category" json:"category"`
 	HeldOut  bool       `yaml:"held_out" json:"held_out,omitempty"`
+	Unseen   bool       `yaml:"unseen" json:"unseen,omitempty"`
 	Turns    []TurnCase `yaml:"turns" json:"turns"`
 }
 
@@ -90,6 +91,17 @@ func LoadConversations(path string) (list []Conversation, ok bool, err error) {
 	return f.Conversations, len(f.Conversations) > 0, nil
 }
 
+// PickConversations filters by "all", "seen", "unseen" or an id prefix.
+func PickConversations(list []Conversation, which string) []Conversation {
+	var out []Conversation
+	for _, c := range list {
+		if which == "all" || which == "seen" && !c.Unseen || which == "unseen" && c.Unseen || strings.HasPrefix(c.ID, which) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
 // check lists what is wrong with a reply.
 func (t TurnCase) check(m chat.Message) []string {
 	var p []string
@@ -120,8 +132,9 @@ func (t TurnCase) check(m chat.Message) []string {
 			p = append(p, "did not look up "+id)
 		}
 	}
-	if t.NotFound != nil && m.Payload.NotFound != *t.NotFound {
-		p = append(p, fmt.Sprintf("not_found %t, want %t", m.Payload.NotFound, *t.NotFound))
+	// A refusal contains "not", so without this it would pass for "no".
+	if m.Payload.NotFound != t.NotFound {
+		p = append(p, fmt.Sprintf("not_found %t, want %t", m.Payload.NotFound, t.NotFound))
 	}
 	return p
 }

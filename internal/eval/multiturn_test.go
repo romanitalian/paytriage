@@ -33,8 +33,7 @@ func TestConversationFileLoads(t *testing.T) {
 }
 
 func TestTurnCheck(t *testing.T) {
-	no := false
-	c := TurnCase{Kind: "answer", AllOf: []string{"4 s|four"}, MustNot: []string{"ZEBRA"}, LookedUp: []string{"pay_x"}, NotFound: &no}
+	c := TurnCase{Kind: "answer", AllOf: []string{"4 s|four"}, MustNot: []string{"ZEBRA"}, LookedUp: []string{"pay_x"}}
 	good := chat.Message{Kind: "answer", Text: "Four seconds.", Payload: chat.Payload{Steps: []agent.Step{{Args: `{"payment_id":"pay_x"}`}}}}
 	if p := c.check(good); len(p) != 0 {
 		t.Fatal(p)

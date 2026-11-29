@@ -27,6 +27,7 @@ func runEval(ctx context.Context, args []string) error {
 	lf.register(fs)
 	out := fs.String("out", "eval/reports", "directory for the JSON report")
 	minPass := fs.Float64("min-pass", 0, "exit non-zero if the pass rate is below this (0–1)")
+	which := fs.String("conversations", "all", "multi-turn sets: all | seen | unseen | an id prefix")
 	judgeModel := fs.String("judge", "gemma3:12b", "Ollama model that grades answers; empty disables the judge")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -52,6 +53,7 @@ func runEval(ctx context.Context, args []string) error {
 		return err
 	}
 	if multi {
+		conversations = eval.PickConversations(conversations, *which)
 		return runConversations(ctx, conversations, ret, lf.client(), &eval.PANGuard{}, *set, *out)
 	}
 	a := &assist.Assistant{Retriever: ret}
