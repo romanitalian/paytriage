@@ -98,3 +98,14 @@ func TestSafeReplyReadsWell(t *testing.T) {
 		}
 	}
 }
+
+func TestSafeReplyHidesInternalCauses(t *testing.T) {
+	out, ch := SafeReply("The card was declined. Our systems failed to update the card due to an expired client certificate. Please retry later.", false)
+	if strings.Contains(out, "certificate") || !strings.Contains(out, "problem on our side") || !strings.Contains(out, "Please retry later") || len(ch) != 1 {
+		t.Fatalf("%q %v", out, ch)
+	}
+	ok := "Your endpoint's TLS certificate has expired, please replace it."
+	if out, _ := SafeReply(ok, false); out != ok {
+		t.Fatalf("a cause on the merchant's side stays: %q", out)
+	}
+}

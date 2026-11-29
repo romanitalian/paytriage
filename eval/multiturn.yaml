@@ -68,6 +68,7 @@ conversations:
         all_of: ["endpoint|server"]
       - say: will they get the missed events later?
         all_of: ["retr|redeliver|replay|resend"]
+        must_not: ["will not be delivered later"] # paused events are kept for 72 hours and replayed
 
   - id: mt-expired
     category: context

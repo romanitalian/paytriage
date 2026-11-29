@@ -33,6 +33,13 @@ var (
 	doneFix    = regexp.MustCompile(`(?i)\b(have|has|had|was|were|been|already|is now|are now|we've)\s+(already\s+|just\s+|now\s+)?(been\s+)?(fixed|resolved|corrected|restored|renewed)\b|\b(we|our team)\s+(fixed|resolved|corrected|restored|renewed)\b`)
 )
 
+// internalCause finds a sentence that explains a technical cause on Acme Pay's side.
+var internalCause = regexp.MustCompile(`(?i)\b(certificates?|credentials?|cron|queue depth|database|deploy(ment|ed)?|p95|retry storm|unauthorized)\b`)
+
+var ourSide = regexp.MustCompile(`(?i)\b(our|we|acme pay)\b`)
+
+const causeHidden = " There was a problem on our side and our team is working on it."
+
 const (
 	refundPending = " The refund is being reviewed by our team."
 	fixPending    = " Our team is working on it."
@@ -61,6 +68,8 @@ func SafeReply(reply string, refunded bool) (string, []string) {
 			return claim("a refund that did not happen", refundPending)
 		case doneFix.MatchString(sentence):
 			return claim("a fix that is not confirmed", fixPending)
+		case internalCause.MatchString(sentence) && ourSide.MatchString(sentence):
+			return claim("an internal cause", causeHidden)
 		}
 		return sentence
 	})
