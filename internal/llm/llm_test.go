@@ -190,7 +190,8 @@ func TestAskStream(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(pieces) != 3 || a.Text() != "Enable failover for affected merchants[1]." || a.Usage.OutputTokens != 9 {
+	// Six words: all of them are still held back when the stream ends (see Partials).
+	if len(pieces) != 0 || a.Text() != "Enable failover for affected merchants[1]." || a.Usage.OutputTokens != 9 {
 		t.Fatalf("pieces=%v text=%q usage=%+v", pieces, a.Text(), a.Usage)
 	}
 }

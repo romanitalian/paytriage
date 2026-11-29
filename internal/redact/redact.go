@@ -19,6 +19,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // Kind is the category of a redacted value.
@@ -44,8 +45,9 @@ var (
 	tokenRe    = regexp.MustCompile(`<(EMAIL|IBAN|PHONE|PAN)_(\d+)>`)
 )
 
-// Redactor holds the token mapping for one request or session. Not safe for concurrent use.
+// Redactor holds the token mapping for one request or session. Safe for concurrent use.
 type Redactor struct {
+	mu      sync.Mutex
 	byValue map[string]string // normalized value -> token
 	byToken map[string]string // token -> original value (cards: masked)
 	counter map[Kind]int
@@ -84,6 +86,8 @@ func Continue(texts ...string) *Redactor {
 
 // Redact returns s with every sensitive value replaced by a token.
 func (r *Redactor) Redact(s string) string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	s = emailRe.ReplaceAllStringFunc(s, func(m string) string { return r.token(KindEmail, strings.ToLower(m), m) })
 	s = ibanRe.ReplaceAllStringFunc(s, func(m string) string {
 		norm := strings.ReplaceAll(m, " ", "")
@@ -103,6 +107,8 @@ func (r *Redactor) Redact(s string) string {
 
 // Restore puts original values back for display. Card numbers come back masked.
 func (r *Redactor) Restore(s string) string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	return tokenRe.ReplaceAllStringFunc(s, func(tok string) string {
 		orig, ok := r.byToken[tok]
 		if !ok {
@@ -114,6 +120,8 @@ func (r *Redactor) Restore(s string) string {
 
 // Counts reports how many distinct values of each kind were redacted.
 func (r *Redactor) Counts() map[Kind]int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	out := make(map[Kind]int, len(r.counter))
 	for k, v := range r.counter {
 		out[k] = v

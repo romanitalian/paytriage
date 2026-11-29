@@ -87,6 +87,9 @@ func Build(in Input) Context {
 	question := squeeze(in.Question, questionLimit)
 	facts, dropped := FitFacts(in.Facts, in.Focus, factsLimit)
 	history := usable(in.History)
+	for i, t := range history {
+		history[i].Text = historyText(t)
+	}
 
 	c := Context{Cut: in.Cut, Dropped: dropped, Sources: in.Sources}
 	fixed := msgTokens(System) + msgTokens(ticket) + factsTokens(facts) + msgTokens(question) + 200
@@ -109,7 +112,7 @@ func Build(in Input) Context {
 		n := 0
 		for _, t := range history {
 			if t.Seq >= cut {
-				n += msgTokens(historyText(t))
+				n += msgTokens(t.Text)
 			}
 		}
 		return n
@@ -131,7 +134,7 @@ func Build(in Input) Context {
 	// visible are the user turns shown in full, without the ticket, which opens the prompt.
 	var visible []Turn
 	for _, t := range history {
-		if t.Seq >= c.Cut && (t.Role != "user" || t.Seq != ticketSeq(history, in.Ticket)) {
+		if t.Seq >= c.Cut && (t.Role != "user" || t.Seq != ticketSeq(history, squeeze(in.Ticket, turnLimit))) {
 			visible = append(visible, t)
 		}
 	}
@@ -158,7 +161,7 @@ func Build(in Input) Context {
 	}
 	c.Messages = append(c.Messages, llm.Message{Role: "user", Content: head})
 	for _, t := range visible {
-		text := historyText(t)
+		text := t.Text
 		if t.Role == "user" {
 			text += factsAt(t.Seq)
 		}
@@ -214,7 +217,7 @@ func digest(h []Turn, cut int) string {
 		if t.Seq >= cut || t.Role != "user" || i+1 >= len(h) {
 			continue
 		}
-		lines = append(lines, fmt.Sprintf("- asked: %s → answered: %s", clip(firstLine(t.Text), 120), clip(firstLine(historyText(h[i+1])), 220)))
+		lines = append(lines, fmt.Sprintf("- asked: %s → answered: %s", clip(firstLine(t.Text), 120), clip(firstLine(h[i+1].Text), 220)))
 	}
 	total := 0
 	for i := len(lines) - 1; i >= 0; i-- { // newest first when space is short

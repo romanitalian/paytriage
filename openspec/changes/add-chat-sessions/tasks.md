@@ -9,14 +9,14 @@
 ## 2. Context
 
 - [x] 2.1 Context builder with a token budget, fact sheet, window and shortened turns; unit tests
-- [ ] 2.2 Follow-up resolution from session entities
-- [ ] 2.3 Measure prompt-cache reuse in Ollama across turns
+- [x] 2.2 Follow-up resolution from session entities
+- [x] 2.3 Measure prompt-cache reuse in Ollama across turns (reused: rewording a draft read its prompt in 2.5 s against 20.4 s for the first draft)
 
 ## 3. Model flow
 
-- [ ] 3.1 Multi-turn ask with per-turn retrieval and citations
-- [ ] 3.2 Multi-turn diagnosis that reuses evidence and fetches only what is new
-- [ ] 3.3 Case boundary, merchant reply drafts, one turn at a time
+- [x] 3.1 Multi-turn ask with per-turn retrieval and citations
+- [x] 3.2 Multi-turn diagnosis that reuses evidence and fetches only what is new
+- [x] 3.3 Case boundary, merchant reply drafts, one turn at a time
 
 ## 4. API and UI
 

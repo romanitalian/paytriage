@@ -3,9 +3,10 @@
 package chat
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -60,11 +61,12 @@ func FactsFrom(ev agent.Evidence, turn int, clean func(string) string) []Fact {
 				add("payment:"+p.ID, p.ID, rankCore, paymentLine(p))
 			}
 			if len(v) > 1 {
-				ids := make([]string, len(v))
-				for i, p := range v {
-					ids[i] = p.ID
+				// Gaps are computed here: the model got "how far apart" wrong from the timestamps.
+				parts := []string{v[0].ID}
+				for i, p := range v[1:] {
+					parts = append(parts, fmt.Sprintf("%s (created %s after %s)", p.ID, p.CreatedAt.Sub(v[i].CreatedAt).Round(time.Second), v[i].ID))
 				}
-				add("order:"+v[0].OrderRef, "", rankCore, fmt.Sprintf("order %s has %d payments: %s", v[0].OrderRef, len(v), strings.Join(ids, ", ")))
+				add("order:"+v[0].OrderRef, "", rankCore, fmt.Sprintf("order %s has %d payments: %s", v[0].OrderRef, len(v), strings.Join(parts, ", ")))
 			}
 		case []fakepsp.Event:
 			if len(v) > 0 {
@@ -88,7 +90,7 @@ func FactsFrom(ev agent.Evidence, turn int, clean func(string) string) []Fact {
 					id = l.Merchant
 				}
 				line := fmt.Sprintf("log %s %s %s: %s", stamp(l.At), l.Service, l.Level, l.Message)
-				add("log:"+strconv.FormatInt(l.At.UnixNano(), 36)+l.Service+l.Message, id, rank, line)
+				add("log:"+digestKey(l.At.String()+l.Service+l.Message), id, rank, line)
 			}
 		}
 	}
@@ -102,6 +104,12 @@ func FactsFrom(ev agent.Evidence, turn int, clean func(string) string) []Fact {
 		}
 	}
 	return out
+}
+
+// digestKey identifies a log line without keeping its text: keys are stored and raw lines may hold card data.
+func digestKey(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:6])
 }
 
 // Merge adds new facts; a fact with a known key keeps its place and the turn it first appeared in.

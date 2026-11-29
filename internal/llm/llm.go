@@ -204,6 +204,7 @@ type chatResponse struct {
 	LoadDuration    int64   `json:"load_duration"` // nanoseconds
 	PromptDuration  int64   `json:"prompt_eval_duration"`
 	EvalDuration    int64   `json:"eval_duration"`
+	Done            bool    `json:"done"`
 	Error           string  `json:"error"`
 }
 
@@ -233,12 +234,17 @@ func (c *Client) Ask(ctx context.Context, question string, sources []Source) (An
 	return c.AskStream(ctx, question, sources, nil)
 }
 
-// AskStream is Ask with the first answer streamed to onChunk as it is generated (nil = no streaming).
+// AskStream is Ask with the first answer streamed: onPartial receives the whole answer so far, with thinking
+// and quotes of the instructions already removed (nil = no streaming).
 // If a citation repair round is needed, its result is not streamed: the returned Answer is the final word.
-func (c *Client) AskStream(ctx context.Context, question string, sources []Source, onChunk func(string)) (Answer, error) {
+func (c *Client) AskStream(ctx context.Context, question string, sources []Source, onPartial func(string)) (Answer, error) {
 	msgs := []Message{
 		{Role: "system", Content: systemPrompt},
 		{Role: "user", Content: BuildPrompt(question, sources)},
+	}
+	var onChunk func(string)
+	if onPartial != nil {
+		onChunk = Partials(systemPrompt, onPartial)
 	}
 	start := time.Now()
 	out, err := c.stream(ctx, chatRequest{Messages: msgs}, onChunk)
@@ -299,15 +305,29 @@ func (c *Client) JSON(ctx context.Context, system, user string, schema, out any)
 	return usageOf(resp), nil
 }
 
-// ChatTools sends a conversation with tool definitions and returns the model's next message,
-// which either asks for tools (ToolCalls) or answers (Content). Used by the agent's loop.
-func (c *Client) ChatTools(ctx context.Context, msgs []Message, tools []ToolDef) (Message, Usage, error) {
-	out, err := c.send(ctx, chatRequest{Messages: msgs, Tools: tools})
+// ChatToolsStream is ChatTools with the reply streamed: onPartial receives the whole reply so far, cleaned by
+// Partials against the conversation's system message. Nil onPartial means no streaming.
+func (c *Client) ChatToolsStream(ctx context.Context, msgs []Message, tools []ToolDef, onPartial func(string)) (Message, Usage, error) {
+	var onChunk func(string)
+	if onPartial != nil {
+		system := ""
+		if len(msgs) > 0 && msgs[0].Role == "system" {
+			system = msgs[0].Content
+		}
+		onChunk = Partials(system, onPartial)
+	}
+	out, err := c.stream(ctx, chatRequest{Messages: msgs, Tools: tools}, onChunk)
 	if err != nil {
 		return Message{}, Usage{}, err
 	}
 	out.Message.Content = strings.TrimSpace(thinkRe.ReplaceAllString(out.Message.Content, ""))
 	return out.Message, usageOf(out), nil
+}
+
+// ChatTools sends a conversation with tool definitions and returns the model's next message,
+// which either asks for tools (ToolCalls) or answers (Content). Used by the agent's loop.
+func (c *Client) ChatTools(ctx context.Context, msgs []Message, tools []ToolDef) (Message, Usage, error) {
+	return c.ChatToolsStream(ctx, msgs, tools, nil)
 }
 
 func (c *Client) chatFormat(ctx context.Context, msgs []Message, format any) (chatResponse, error) {
@@ -401,6 +421,8 @@ func (c *Client) stream(ctx context.Context, req chatRequest, onChunk func(strin
 	}
 
 	var content strings.Builder
+	var calls []ToolCall
+	role := ""
 	dec := json.NewDecoder(io.LimitReader(resp.Body, 16<<20))
 	for {
 		var part chatResponse
@@ -417,9 +439,17 @@ func (c *Client) stream(ctx context.Context, req chatRequest, onChunk func(strin
 			content.WriteString(part.Message.Content)
 			onChunk(part.Message.Content)
 		}
-		out = part // the last object carries the counters
+		// Tool calls come in an earlier object; the last one carries the counters.
+		calls = append(calls, part.Message.ToolCalls...)
+		if part.Message.Role != "" {
+			role = part.Message.Role
+		}
+		out = part
 	}
-	out.Message.Content = content.String()
+	if !out.Done {
+		return out, errors.New("llm: stream ended before the answer was complete")
+	}
+	out.Message.Content, out.Message.ToolCalls, out.Message.Role = content.String(), calls, role
 	c.observe(out)
 	return out, nil
 }

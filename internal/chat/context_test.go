@@ -32,7 +32,7 @@ func sheet(f []Fact) string {
 func TestFactSheetKeepsDecisiveClues(t *testing.T) {
 	for q, clues := range map[string][]string{
 		"Subscription renewal pay_Exp031a was declined. Why?":          {"client certificate expired", "updated=0", "decline code 54"},
-		"m_008 customer charged twice, pay_D0ub1e":                     {"pay_D0ub2e", "idempotency key none", "ORD-88412", "has 2 payments"},
+		"m_008 customer charged twice, pay_D0ub1e":                     {"pay_D0ub2e", "idempotency key none", "ORD-88412", "has 2 payments", "created 4s after pay_D0ub1e"},
 		"m_023 says many customers got stuck on the bank page":         {"csp violation", "acs.arcway.example"},
 		"Why did payment pay_7Hq2 fail?":                               {"exceeds timeout", "maintenance started", "failover false", "decline code 91"},
 		"m_042 never received the notification for payment pay_W3bh42": {"502", "webhook attempts"},

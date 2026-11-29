@@ -4,7 +4,6 @@ package assist
 import (
 	"context"
 	"errors"
-	"strings"
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -28,7 +27,7 @@ type Generator interface {
 
 // StreamGenerator is a Generator that can also stream its answer.
 type StreamGenerator interface {
-	AskStream(ctx context.Context, question string, sources []llm.Source, onChunk func(string)) (llm.Answer, error)
+	AskStream(ctx context.Context, question string, sources []llm.Source, onPartial func(string)) (llm.Answer, error)
 }
 
 // Assistant answers on-call questions.
@@ -62,7 +61,12 @@ func (a *Assistant) Ask(ctx context.Context, question string) (Result, error) {
 // AskStream runs the full flow and, when the generator can stream, calls onPartial with the whole
 // answer so far, redaction tokens already restored (so a token split across chunks never shows half
 // a placeholder for long). The returned Result is the final answer either way.
-func (a *Assistant) AskStream(ctx context.Context, question string, onPartial func(string)) (res Result, err error) {
+func (a *Assistant) AskStream(ctx context.Context, question string, onPartial func(string)) (Result, error) {
+	return a.AskWith(ctx, redact.New(), question, onPartial)
+}
+
+// AskWith is AskStream with the caller's Redactor, so a chat session keeps one numbering of tokens.
+func (a *Assistant) AskWith(ctx context.Context, r *redact.Redactor, question string, onPartial func(string)) (res Result, err error) {
 	ctx, span := telemetry.Start(ctx, "assist.ask", attribute.Int("assist.question_chars", len(question)), attribute.Bool("assist.stream", onPartial != nil))
 	defer func() {
 		span.SetAttributes(
@@ -83,7 +87,6 @@ func (a *Assistant) AskStream(ctx context.Context, question string, onPartial fu
 		span.End()
 	}()
 	res = Result{Question: question}
-	r := redact.New()
 	q := r.Redact(question)
 
 	start := time.Now()
@@ -127,11 +130,7 @@ func (a *Assistant) AskStream(ctx context.Context, question string, onPartial fu
 	start = time.Now()
 	var ans llm.Answer
 	if sg, ok := a.LLM.(StreamGenerator); ok && onPartial != nil {
-		var acc strings.Builder
-		ans, err = sg.AskStream(ctx, q, sources, func(chunk string) {
-			acc.WriteString(chunk)
-			onPartial(r.Restore(acc.String()))
-		})
+		ans, err = sg.AskStream(ctx, q, sources, func(partial string) { onPartial(r.Restore(partial)) })
 	} else {
 		ans, err = a.LLM.Ask(ctx, q, sources)
 	}

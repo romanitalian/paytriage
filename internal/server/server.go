@@ -337,57 +337,6 @@ func (s *Server) askStream(w http.ResponseWriter, r *http.Request) {
 	event("final", s.answerBody(r.Context(), req.Question, res, start))
 }
 
-// TimelineEntry is one condensed event for the diagnosis view.
-type TimelineEntry struct {
-	PaymentID string    `json:"payment_id"`
-	Type      string    `json:"type"`
-	At        time.Time `json:"at"`
-	Detail    string    `json:"detail,omitempty"`
-}
-
-func (s *Server) timeline(ticket string) []TimelineEntry {
-	if s.PSP == nil {
-		return nil
-	}
-	var out []TimelineEntry
-	for _, id := range agent.RouteRe.FindAllString(ticket, -1) {
-		if !strings.HasPrefix(id, "pay_") {
-			continue
-		}
-		events, err := s.PSP.Events(id)
-		if err != nil {
-			continue
-		}
-		webhookAttempts, lastStatus := 0, ""
-		for _, e := range events {
-			if e.Type == "webhook.attempt" {
-				webhookAttempts++
-				lastStatus = e.Fields["http_status"]
-				continue
-			}
-			out = append(out, TimelineEntry{PaymentID: id, Type: e.Type, At: e.At, Detail: detail(e)})
-		}
-		if webhookAttempts > 0 {
-			out = append(out, TimelineEntry{PaymentID: id, Type: "webhook.attempts", At: events[len(events)-1].At,
-				Detail: fmt.Sprintf("%d attempt(s), last HTTP %s", webhookAttempts, lastStatus)})
-		}
-	}
-	return out
-}
-
-func detail(e fakepsp.Event) string {
-	var parts []string
-	for _, k := range []string{"amount", "currency", "acquirer", "attempt", "response_code", "latency_ms", "threeds_provider", "result", "idempotency_key"} {
-		if v, ok := e.Fields[k]; ok {
-			if k == "idempotency_key" && v == "" {
-				v = "(none)"
-			}
-			parts = append(parts, k+"="+v)
-		}
-	}
-	return strings.Join(parts, " ")
-}
-
 func (s *Server) diagnose(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Ticket string `json:"ticket"`
@@ -433,7 +382,7 @@ func (s *Server) diagnose(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"id": id, "text": d.Text, "root_cause": d.Structured.RootCause, "evidence": d.Structured.Evidence,
 		"actions": d.Structured.Actions, "merchant_reply": reply, "sources": sources,
-		"cited": plusOne(d.Answer.CitedSources()), "steps": steps, "playbooks": d.Playbooks, "timeline": s.timeline(req.Ticket),
+		"cited": plusOne(d.Answer.CitedSources()), "steps": steps, "playbooks": d.Playbooks, "timeline": agent.Timeline(s.PSP, req.Ticket),
 		"latency_ms": d.Latency.Milliseconds(),
 	})
 }

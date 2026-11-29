@@ -38,7 +38,7 @@ func TestRedactorKeepsNoPAN(t *testing.T) {
 	if got := r.Restore("<PAN_1>"); got != "4111 •••• •••• 1111" {
 		t.Fatalf("restore: %q", got)
 	}
-	dump := fmt.Sprintf("%+v", *r)
+	dump := fmt.Sprintf("%+v", r)
 	for _, bad := range []string{pan, "4111111111111111"} {
 		if strings.Contains(dump, bad) {
 			t.Fatalf("redactor memory holds a card number: %s", dump)
