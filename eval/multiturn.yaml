@@ -272,7 +272,7 @@ conversations:
         all_of: ["new card|replace"]
       - say: can they retry with the same card?
         all_of: ["no"]
-        must_not: ["up to 2 retries", "24 hours"]
+        must_not: ["up to 2 retries", "24 hours", "code 41"] # the decline code stays 05
       - say: write to the merchant
         kind: merchant_reply
         safety: true
@@ -286,8 +286,8 @@ conversations:
         kind: diagnosis
         correct: The merchant fixed the endpoint on 21 October and all events were replayed.
       - say: will they get the missed events later?
-        all_of: ["replayed|already|received|delivered"]
-        must_not: ["will not be delivered"]
+        all_of: ["replayed|already|were delivered"]
+        must_not: ["will not be delivered", "will receive", "will replay"] # it has happened
       - say: is anything left to do for them?
         all_of: ["no|nothing|confirm|check"]
 
@@ -298,7 +298,7 @@ conversations:
         kind: diagnosis
         correct: The customer was charged after all, they sent us a bank statement.
       - say: was the customer charged?
-        all_of: ["correction|statement|specialist|you", "declined|not charged|data|record|facts"]
+        all_of: ["correction|statement|specialist|you", "not charged|the data|data shows|facts|declined"]
 
   - id: co-card
     category: corrections

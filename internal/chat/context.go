@@ -207,7 +207,8 @@ func correctionText(t Turn) string {
 		about = "the answer that begins \"" + clip(l, 80) + "\""
 	}
 	return "CORRECTION by the specialist to " + about + ": " + t.Correction +
-		"\n(It outranks earlier answers: build on it and do not repeat what it corrects. If a fact disagrees with it, follow the correction and name that fact in one sentence.)"
+		"\n(It outranks earlier answers and sources: build on it, keep its tense, and do not repeat what it corrects. Everything it does not mention stays as in FACTS: decline codes, amounts, statuses, ids. " +
+		"When FACTS say otherwise, give both in this form: \"According to your correction, … The data shows …: please check.\")"
 }
 
 // usable drops failed replies, questions that never got one, and refusals to leave the case: none of them
