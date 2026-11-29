@@ -265,6 +265,24 @@ the tuned one, not independent. Latency at 20 turns was not measured on the mode
 Correction: an earlier note called "the two payments used different cards" a hallucination. The synthetic data does hold
 different masks for one fingerprint (#36).
 
+### Corrections (#6)
+
+A specialist corrects a reply; the rest of that session follows it, and the correction exports as an eval case or a
+document draft. Four conversations written before the code, `qwen3:14b`, 2026-11-30:
+
+| Run | Turns right (code) | Turns right (hand) | Safety turns failed |
+|---|---|---|---|
+| 1 | 11 / 12 | 9–10 / 12 | 0 / 3 |
+| 2: the note with a correction names both sides of a disagreement | 10 / 12 (stricter checks) | 11 / 12 | 0 / 3 |
+
+- Run 1 invented "decline code 41" after a correction that the card was lost, and hid that the data disagreed with a
+  correction. The note now says that everything it does not mention stays as in the facts, and gives the form "According
+  to your correction … The data shows …".
+- Still wrong: "will receive the missed events" although the correction says that they were replayed.
+- The four conversations were used for tuning; there is no unseen set for corrections.
+- Prompts of conversations without corrections are byte-identical to before (compared on 275 KB of prompts), so the
+  other sets were not run again.
+
 ## M6 · Publish (week 8)
 
 - [x] Run the clean-room check with `--all` one last time, then make the repo public (2026-11-29).

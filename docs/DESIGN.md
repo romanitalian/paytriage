@@ -308,7 +308,7 @@ API first: `openapi/paytriage.yaml` is the contract; the web UI uses only that A
 | `POST /v1/diagnose` | Ticket text or `payment_id` → timeline, cause, evidence, recommended actions, citations |
 | `POST /v1/replies/draft` | Diagnosis → reply for the merchant: plain language, no internal service names, card masked |
 | `POST /v1/incidents/updates/draft` | Facts + severity → status update in the SEV template; handover note |
-| `/v1/sessions…` | Chat sessions: create, list, read, rename, delete; `POST …/messages` streams a reply (§4.10) |
+| `/v1/sessions…` | Chat sessions: create, list, read, rename, delete; `POST …/messages` streams a reply; corrections and their exports (§4.10) |
 | `POST /v1/feedback` | Helpful / not helpful + reason for an answer id |
 | `GET /v1/answers/{id}/golden` | An answer as a golden-set case (YAML) for a human to review |
 | `GET /v1/gaps` | "Not in the KB" and thumbs-down answers grouped by topic: runbooks to write |
@@ -352,6 +352,11 @@ retrieve sources → build the prompt → stream → check → store redacted.
 **Prompt** (at most 8,000 estimated tokens of a 16k window): rules, ticket, facts, older turns shortened by code, recent
 turns, then the sources and the question. New material goes last, so the model server reuses what it has read. Facts
 come from typed data and are never rewritten by the model.
+
+**Corrections** (requirements: `openspec/specs/answer-corrections/`) are stored redacted next to the reply, at most five
+per session, and kept whole in the prompt right after the answer they correct, so what precedes them is not read again.
+The rule how to treat them travels with them and the system message stays as measured. They never leave their session
+by themselves: exports (an eval case, a document draft with a review checklist) go through a person.
 
 **Redaction values** live in memory for the session only; card numbers are kept as a keyed hash and a mask. After a
 restart stored tokens stay tokens, and numbering goes on.

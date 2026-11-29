@@ -126,7 +126,7 @@ function renderFeedback(box, answerId) {
   };
   const up = button("Helpful", "ghost", send(true));
   const down = button("Not helpful", "ghost", send(false));
-  const golden = el("a", "Export as eval case", "muted");
+  const golden = el("a", "Export the question as an eval case", "muted");
   golden.href = `/v1/answers/${encodeURIComponent(answerId)}/golden`;
   box.append(up, down, reason, status, golden);
 }
@@ -342,7 +342,7 @@ function correctionBox(m) {
       a.href = `${base}/export?as=${as}`;
       return a;
     };
-    row.append(button("Change", "ghost", edit), button("Remove", "ghost", () => save("")), link("Export as eval case", "eval"), link("Export as document draft", "document"));
+    row.append(button("Change", "ghost", edit), button("Remove", "ghost", () => save("")), link("Export the conversation as an eval case", "eval"), link("Export as document draft", "document"));
     box.append(row);
   };
   const edit = () => {

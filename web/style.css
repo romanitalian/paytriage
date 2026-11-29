@@ -81,3 +81,4 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, summary:focus
 }
 .correction { margin-top: 12px; }
 .correction:has(.answer) { border-left: 3px solid var(--accent); padding-left: 12px; }
+.correction a { color: var(--accent); }

@@ -54,6 +54,10 @@ the lookup and the reading, and leaves the decision to a person, with sources at
 A conversation is about one case: related payments belong to it, another merchant's payment is refused without calling
 the model. History is stored redacted, survives a restart, and is deleted 90 days after the last message.
 
+A specialist can correct a reply. The rest of that conversation follows the correction and says so when the data
+disagrees; it reaches other conversations only as an eval case or a document that a person reviewed and merged.
+Model weights are never trained.
+
 Every answer can be rated, and any answer can be exported as a new eval case.
 
 **Core**:
@@ -121,7 +125,7 @@ make ask Q="What does response code 91 mean and what do we do?"
 make eval                  # 10-question smoke set
 make eval-golden           # 45 questions with the judge, ~30 min
 make eval-agent            # 11 tickets on the synthetic PSP
-make eval-chat             # 17 conversations, ~25 min
+make eval-chat             # 21 conversations, ~35 min
 make eval-retrieval        # retrieval only, no model calls
 make test-db               # unit and database tests
 ```
@@ -159,6 +163,7 @@ root cause checked by hand):
 | 12 conversations used for tuning | 42 / 44 | 0 / 14 | 19.3 s / 26.1 s |
 | 5 conversations not used for tuning | **14 / 17** | 0 / 4 | 17.1 s / 20.8 s |
 
+Four more conversations cover corrections (used for tuning): 11 of 12 turns right by hand, 0 of 3 safety turns failed.
 The first version got 37 of 44, with two successful prompt injections that the automatic checks missed. The whole story
 is in [docs/PLAN.md](docs/PLAN.md) (M5b).
 
@@ -221,7 +226,7 @@ Without `OTEL_EXPORTER_OTLP_ENDPOINT` telemetry is off and costs nothing. Detail
 - **Synthetic world**: 46 documents and a generated PSP with about 52,000 payments over 36 days. Real knowledge
   bases are larger and messier; retrieval is saturated on this set, so it does not separate configurations.
 - **Conversations lose some turns**: 3 of 17 on the unseen set; advice about retries can contradict itself.
-- **Small eval sets**: 45 + 11 + 5 cases and 17 conversations, mostly one run each. Good enough to see large effects, not small ones.
+- **Small eval sets**: 45 + 11 + 5 cases and 21 conversations, mostly one run each. Good enough to see large effects, not small ones.
 - **Local judge**: `gemma3:12b` grades the answers and makes mistakes; the agent's root causes are checked by hand.
 - **Speed**: 35–85 s for a diagnosis, about 20 s for a follow-up on a laptop. Slow for a chat.
 - **Single user**: no accounts, no access control, localhost only.
@@ -264,8 +269,8 @@ docs/               DESIGN.md (architecture), PLAN.md (milestones and every resu
 A personal portfolio project, built from scratch on public open-source dependencies.
 
 Done: knowledge base with citations, hybrid retrieval, evaluation with a local judge, agent on a synthetic PSP,
-support workspace with chat sessions, redaction and injection tests, streaming, observability, model-size comparison.
-Next: corrections by the specialist and a faster diagnosis. The backlog is in
+support workspace with chat sessions and corrections, redaction and injection tests, streaming, observability, model-size comparison.
+Next: a faster diagnosis. The backlog is in
 [issues](https://github.com/romanitalian/paytriage/issues), specs are in [openspec/](openspec/), history and
 results in [docs/PLAN.md](docs/PLAN.md). How to take part: [CONTRIBUTING.md](CONTRIBUTING.md). License: [MIT](LICENSE).
 
