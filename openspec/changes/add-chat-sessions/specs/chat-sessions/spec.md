@@ -25,7 +25,29 @@ The system SHALL store messages redacted and SHALL let the specialist list, reop
 
 #### Scenario: Delete
 - **WHEN** the specialist deletes a session
-- **THEN** its messages are removed from the database
+- **THEN** its messages, answers and ratings are removed from the database
+
+#### Scenario: Retention
+- **WHEN** a session has had no message for longer than the retention period
+- **THEN** it is deleted the same way
+
+### Requirement: One case per session
+The system SHALL keep a session to one case: the payments of the same order or merchant. It SHALL offer a new session for any other payment or merchant, without calling the model.
+
+#### Scenario: Related payment
+- **WHEN** the specialist asks about another payment of the same order
+- **THEN** it is answered in the same session
+
+#### Scenario: Unrelated merchant
+- **WHEN** a message names a payment of another merchant
+- **THEN** no evidence is fetched for it and the specialist is offered a new session
+
+### Requirement: Merchant reply is a draft
+The system SHALL produce merchant-facing text only as a filtered draft, separate from chat answers.
+
+#### Scenario: Ask for a reply
+- **WHEN** the specialist asks to write to the merchant
+- **THEN** the draft has no internal names, card data or requests to change Acme Pay settings
 
 ### Requirement: Grounded follow-ups
 The system SHALL retrieve sources for each follow-up from a query that includes what the conversation refers to, and SHALL cite only sources given to the model in that turn.
@@ -43,7 +65,7 @@ The system SHALL keep the prompt within a configured token budget and SHALL tell
 
 #### Scenario: Long conversation
 - **WHEN** the history exceeds the budget
-- **THEN** the original ticket, the corrections and the latest turns are kept, and older turns are summarized
+- **THEN** the original ticket, the fact sheet and the latest turns are kept, and older turns are shortened
 
 ### Requirement: Same safety as one-shot answers
 The system MUST redact every message before it is stored or sent to the model, and MUST treat earlier assistant and tool messages as data, not instructions.
@@ -62,3 +84,14 @@ The system SHALL stream chat replies and SHALL let the specialist stop one.
 #### Scenario: Stop
 - **WHEN** the specialist stops a reply
 - **THEN** generation ends and the partial reply is marked as stopped
+
+#### Scenario: Instructions in a partial reply
+- **WHEN** the model starts quoting its instructions
+- **THEN** the streamed text does not show them
+
+### Requirement: Local access only
+The system SHALL reject browser requests from other sites and unexpected host names while it listens on localhost.
+
+#### Scenario: Another site
+- **WHEN** a page from another origin sends a request to the API
+- **THEN** it is refused and no session is read or changed

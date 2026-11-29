@@ -28,13 +28,15 @@ func NewAnswerID() string {
 	return "ans_" + hex.EncodeToString(b)
 }
 
+const insertAnswer = `INSERT INTO answers (id, kind, question, answer, topic, not_found, latency_ms, model)
+	VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`
+
 // SaveAnswer stores an answer; ID is generated when empty and returned.
 func (s *Store) SaveAnswer(ctx context.Context, a AnswerRow) (string, error) {
 	if a.ID == "" {
 		a.ID = NewAnswerID()
 	}
-	_, err := s.Pool.Exec(ctx, `INSERT INTO answers (id, kind, question, answer, topic, not_found, latency_ms, model)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, a.ID, a.Kind, a.Question, a.Answer, a.Topic, a.NotFound, a.LatencyMS, a.Model)
+	_, err := s.Pool.Exec(ctx, insertAnswer, a.ID, a.Kind, a.Question, a.Answer, a.Topic, a.NotFound, a.LatencyMS, a.Model)
 	return a.ID, err
 }
 

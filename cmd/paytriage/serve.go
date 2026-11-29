@@ -29,6 +29,7 @@ func runServe(ctx context.Context, args []string) error {
 	addr := fs.String("addr", "127.0.0.1:8080", "listen address")
 	allowRemote := fs.Bool("allow-remote", false, "allow a non-loopback address (no auth in v1)")
 	k := fs.Int("k", 8, "chunks to retrieve")
+	retention := fs.Int("retention", 90, "days to keep chat sessions after their last message; 0 keeps them")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -45,6 +46,7 @@ func runServe(ctx context.Context, args []string) error {
 		return err
 	}
 	defer st.Close()
+	go purgeSessions(ctx, st, time.Duration(*retention)*24*time.Hour)
 	ret, err := common.retriever(st, *k)
 	if err != nil {
 		return err
@@ -81,4 +83,22 @@ func runServe(ctx context.Context, args []string) error {
 		return err
 	}
 	return nil
+}
+
+// purgeSessions deletes expired chat sessions at start and once a day.
+func purgeSessions(ctx context.Context, st *store.Store, keep time.Duration) {
+	t := time.NewTicker(24 * time.Hour)
+	defer t.Stop()
+	for {
+		if n, err := st.PurgeSessions(ctx, keep); err != nil && ctx.Err() == nil {
+			slog.Warn("serve: purge chat sessions", "err", err)
+		} else if n > 0 {
+			slog.Info("serve: purged expired chat sessions", "sessions", n)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
 }

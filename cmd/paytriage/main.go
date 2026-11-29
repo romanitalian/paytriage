@@ -46,6 +46,7 @@ eval flags:
 
 serve flags:
   --addr HOST:PORT  listen address (default 127.0.0.1:8080; loopback only unless --allow-remote)
+  --retention DAYS  keep chat sessions this long after their last message (default 90; 0 = forever)
   plus --model, --think, --k, --chunk, --retrieval, --embed-model
 
 ingest flags:

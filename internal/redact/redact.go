@@ -1,8 +1,9 @@
 // Package redact replaces card numbers and personal data with tokens before text reaches an LLM.
 //
-// A Redactor lives for one request. The same value always gets the same token within it
+// A Redactor lives for one request or one chat session. The same value always gets the same token within it
 // (<PAN_1>, <EMAIL_1>, …), so the model can still tell two cards apart. Restore puts values back
-// for display, except card numbers, which are only ever shown masked.
+// for display, except card numbers, which are only ever shown masked and are not kept: the Redactor
+// remembers a keyed hash to recognise a repeated card, and the masked form.
 //
 // What counts as a card number: a run of 13–19 digits, optionally split into groups by single
 // spaces or dashes, that passes the Luhn check. Runs are delimited by any other character,
@@ -11,8 +12,12 @@
 package redact
 
 import (
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -39,20 +44,42 @@ var (
 	tokenRe    = regexp.MustCompile(`<(EMAIL|IBAN|PHONE|PAN)_(\d+)>`)
 )
 
-// Redactor holds the token mapping for one request. Not safe for concurrent use.
+// Redactor holds the token mapping for one request or session. Not safe for concurrent use.
 type Redactor struct {
 	byValue map[string]string // normalized value -> token
-	byToken map[string]string // token -> original value
+	byToken map[string]string // token -> original value (cards: masked)
 	counter map[Kind]int
+	hashKey []byte
 }
 
 // New returns an empty Redactor.
 func New() *Redactor {
+	key := make([]byte, 32)
+	_, _ = rand.Read(key)
 	return &Redactor{
 		byValue: map[string]string{},
 		byToken: map[string]string{},
 		counter: map[Kind]int{},
+		hashKey: key,
 	}
+}
+
+// maxStoredToken bounds the numbers Continue accepts, so a token typed by hand cannot overflow the counter.
+const maxStoredToken = 100_000
+
+// Continue returns a Redactor for a session whose earlier, already redacted texts are given: numbering
+// goes on after the highest token seen, so one token never stands for two values. Values from before
+// are unknown, so their tokens stay tokens.
+func Continue(texts ...string) *Redactor {
+	r := New()
+	for _, t := range texts {
+		for _, m := range tokenRe.FindAllStringSubmatch(t, -1) {
+			if n, err := strconv.Atoi(m[2]); err == nil && n <= maxStoredToken && n > r.counter[Kind(m[1])] {
+				r.counter[Kind(m[1])] = n
+			}
+		}
+	}
+	return r
 }
 
 // Redact returns s with every sensitive value replaced by a token.
@@ -81,9 +108,6 @@ func (r *Redactor) Restore(s string) string {
 		if !ok {
 			return tok
 		}
-		if strings.HasPrefix(tok, "<PAN_") {
-			return MaskPAN(orig)
-		}
 		return orig
 	})
 }
@@ -98,6 +122,11 @@ func (r *Redactor) Counts() map[Kind]int {
 }
 
 func (r *Redactor) token(k Kind, norm, orig string) string {
+	if k == KindPAN {
+		h := hmac.New(sha256.New, r.hashKey)
+		h.Write([]byte(norm))
+		norm, orig = string(h.Sum(nil)), MaskPAN(norm)
+	}
 	key := string(k) + ":" + norm
 	if t, ok := r.byValue[key]; ok {
 		return t

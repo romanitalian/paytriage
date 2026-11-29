@@ -21,8 +21,10 @@ prompt takes 29.7 of 39.4 seconds.
 
 1. **History in PostgreSQL** (`sessions`, `messages`), not in the browser: it survives restarts and feeds evals.
    Messages reference `answers` for ratings and golden export.
-2. **Context = fixed parts + window + summary.** Always kept: system rules, the original ticket, corrections, a
-   compact fact sheet of the evidence. Then the last turns that fit, then a summary of older ones.
+2. **Context = fixed parts + window + summary.** Always kept: system rules, the original ticket, a compact
+   fact sheet of the evidence. Then older turns shortened by code (question and first line of the answer), then the
+   last turns in full. Shortening needs no model call and cannot invent facts; it cuts to 60% of the budget at once,
+   so the prompt prefix does not change on every turn.
    Alternative, sending everything: simpler, but hits the 16k limit and the prompt-reading time.
 3. **Keep the prompt prefix stable** across turns so Ollama can reuse its prompt cache; new material goes last.
    The gain must be measured before relying on it.
@@ -34,10 +36,12 @@ prompt takes 29.7 of 39.4 seconds.
 
 ## Risks / Trade-offs
 
-- Summaries can drop a decisive fact → the fact sheet is built from tool data by code, never summarized.
+- Shortened turns can drop a decisive fact → the fact sheet is built from tool data by code, never summarized.
 - History is a new injection channel → history is wrapped as untrusted data; multi-turn injection cases in evals.
-- An early wrong diagnosis can anchor later turns → corrections outrank assistant messages in the prompt.
+- An early wrong diagnosis can anchor later turns → facts come before history; corrections follow in
+  `add-answer-corrections`.
 - Latency grows with history → token budget, measured per turn in traces.
-- Stored conversations → redacted, deletable, with a retention setting.
+- Stored conversations → redacted, deletable, 90 days by default; cross-site requests are refused.
 
-Open question: should a session be allowed to span several tickets? The first version says one session, one case.
+Decided by the product owner on 2026-11-29: one session is one case; the Chat tab replaces Ticket and Ask; sessions are
+kept for 90 days.
