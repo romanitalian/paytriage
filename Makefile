@@ -15,7 +15,7 @@ ifeq ($(OBS),1)
 export OTEL_EXPORTER_OTLP_ENDPOINT := http://localhost:4318
 endif
 
-.PHONY: help up down obs-up obs-down serve-obs migrate ingest ask eval eval-golden eval-agent eval-retrieval serve build test test-db lint clean-room clean-room-all public-modules hooks
+.PHONY: help up down obs-up obs-down serve-obs migrate ingest ask eval eval-golden eval-agent eval-chat eval-retrieval serve build test test-db lint clean-room clean-room-all public-modules hooks
 
 help:
 	@grep -E '^[a-z-]+:.*?## ' $(MAKEFILE_LIST) | awk -F':.*?## ' '{printf "  %-16s %s\n", $$1, $$2}'
@@ -50,6 +50,9 @@ eval-golden: ## full golden set with the local judge (slow: ~30 min)
 
 eval-agent: ## agentic diagnosis cases on the synthetic PSP, with the judge
 	PAYTRIAGE_DATABASE_URL='$(DATABASE_URL)' go run ./cmd/paytriage eval --set eval/agentic.yaml
+
+eval-chat: ## multi-turn conversations: context, case boundary, injection, card data (~25 min)
+	PAYTRIAGE_DATABASE_URL='$(DATABASE_URL)' go run ./cmd/paytriage eval --set eval/multiturn.yaml
 
 eval-retrieval: ## score retrieval only, no LLM calls
 	PAYTRIAGE_DATABASE_URL='$(DATABASE_URL)' go run ./cmd/paytriage eval --retrieve-only

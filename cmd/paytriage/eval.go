@@ -32,6 +32,10 @@ func runEval(ctx context.Context, args []string) error {
 		return err
 	}
 
+	conversations, multi, err := eval.LoadConversations(*set)
+	if err != nil {
+		return err
+	}
 	cases, err := eval.Load(*set)
 	if err != nil {
 		return err
@@ -46,6 +50,9 @@ func runEval(ctx context.Context, args []string) error {
 	ret, err := common.retriever(st, *k)
 	if err != nil {
 		return err
+	}
+	if multi {
+		return runConversations(ctx, conversations, ret, lf.client(), &eval.PANGuard{}, *set, *out)
 	}
 	a := &assist.Assistant{Retriever: ret}
 
