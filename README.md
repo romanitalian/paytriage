@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.png">
+    <img src="docs/assets/logo.png" alt="paytriage logo" width="280">
+  </picture>
+</p>
+
 # paytriage
 
 **A local assistant for payment support: from a merchant's ticket to a cited diagnosis and a reply draft.**
