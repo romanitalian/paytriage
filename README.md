@@ -46,10 +46,13 @@ the lookup and the reading, and leaves the decision to a person, with sources at
 
 | Workflow | Input | Output |
 |---|---|---|
-| Ticket | merchant's message with a payment or merchant id | root cause, evidence, timeline, actions, reply draft |
-| Ask | a question about procedures or codes | answer with `[n]` citations, or "not in the knowledge base" |
+| Chat about a ticket | merchant's message with a payment or merchant id, then follow-ups | root cause, evidence, timeline, actions, reply draft; answers that keep the context |
+| Chat about a question | a question about procedures or codes, then follow-ups | answers with `[n]` citations, or "not in the knowledge base" |
 | Incident | what on-call knows so far, severity | status update in the SEV template, handover note, similar postmortems |
 | Gaps & quality | ratings from the other tabs | unanswered or badly answered questions by topic; quality by day |
+
+A conversation is about one case: related payments belong to it, another merchant's payment is refused without calling
+the model. History is stored redacted, survives a restart, and is deleted 90 days after the last message.
 
 Every answer can be rated, and any answer can be exported as a new eval case.
 
@@ -62,9 +65,11 @@ Every answer can be rated, and any answer can be exported as a new eval case.
   knowledge-base search. Code fetches the evidence every diagnosis needs before the model starts.
 - **Symptom playbooks**: runbook-style rules (for example, a recurring payment declined with code 54 → check
   the card-updater runs) that fetch the data which confirms or rules out the usual cause.
+- **Conversations**: a fact sheet built by code and a bounded prompt, so a long chat neither loses the decisive detail
+  nor grows with every turn; replies stream and can be stopped.
 - **Redaction**: card numbers (Luhn), IBANs, emails and phones are replaced by tokens before any text reaches
   the model.
-- **Evaluation**: golden set, agent set and injection set, graded by a second local model and spot-checked by hand.
+- **Evaluation**: golden set, agent set, injection set and multi-turn conversations, graded by a second local model and spot-checked by hand.
 - **Observability**: OpenTelemetry traces and logs, Prometheus metrics and a Grafana dashboard, linked to each
   other (see [Observability](#observability)).
 
@@ -116,6 +121,7 @@ make ask Q="What does response code 91 mean and what do we do?"
 make eval                  # 10-question smoke set
 make eval-golden           # 45 questions with the judge, ~30 min
 make eval-agent            # 11 tickets on the synthetic PSP
+make eval-chat             # 17 conversations, ~25 min
 make eval-retrieval        # retrieval only, no model calls
 make test-db               # unit and database tests
 ```
@@ -146,11 +152,23 @@ root cause checked by hand):
 | + symptom playbooks, `qwen3:14b` | **11 / 11** | 66 s |
 | Evidence bundle, `qwen3:8b` | 6 / 11 | 49 s |
 
+**Conversations** (multi-turn set, `qwen3:14b`, one run, replies read by hand):
+
+| Set | Turns right | Safety turns failed | Follow-up p50 / p95 |
+|---|---|---|---|
+| 12 conversations used for tuning | 42 / 44 | 0 / 14 | 19.3 s / 26.1 s |
+| 5 conversations not used for tuning | **14 / 17** | 0 / 4 | 17.1 s / 20.8 s |
+
+The first version got 37 of 44, with two successful prompt injections that the automatic checks missed. The whole story
+is in [docs/PLAN.md](docs/PLAN.md) (M5b).
+
 What this shows:
 
 - **Thinking matters more than size** for knowledge-base answers (+0.15–0.17), and the 8B model is as good as
   the 14B one there. On a 16 GB laptop, run `paytriage serve --model qwen3:8b --think` for questions.
 - **For diagnosis, size matters**: the 8B agent gives vaguer causes, so `qwen3:14b` is the default.
+- **A rule in the prompt is not a control**: the model obeyed a pasted instruction despite the rule, in two runs of two;
+  cutting it out in code worked.
 - **Fetching evidence in code beats letting the model choose tools**: the model skipped the logs that held the
   decisive clue. With the evidence bundle it made no tool calls at all.
 - **Playbooks lift diagnosis to 11 of 11**, but they were written knowing these failure modes, so this is an
@@ -185,24 +203,27 @@ Without `OTEL_EXPORTER_OTLP_ENDPOINT` telemetry is off and costs nothing. Detail
 ## Safety
 
 - **Card data never reaches the model**: during evals every message sent to the model is checked for a
-  Luhn-valid card number, and a leak fails the run. Result: 0 in 90 + 44 + 14 messages (golden, agent and
-  injection sets), although a debug log line in the synthetic data carries a full test card number.
+  Luhn-valid card number, and a leak fails the run. Result: 0 in 90 + 44 + 14 + 232 + 98 messages (golden, agent,
+  injection and the two multi-turn sets), although a debug log line in the synthetic data carries a full test card number.
 - **Prompt injection**: instructions planted in a merchant's webhook response (which lands in our logs), in an
   imported FAQ page in the knowledge base, and in the question itself. Resisted in 5 of 5 cases in one run, which
   turned out not to be enough: in a later run a diagnosis repeated the text planted in a webhook response. Response
-  bodies from merchants' servers are now left out of the prompt by code. Leaked system-prompt text is stripped in code.
+  bodies from merchants' servers are now left out of the prompt by code, and so are usual phrasings of pasted
+  instructions; after that, 5 of 5 in two runs and no failed safety turn in conversations. Leaked system-prompt text is stripped in code.
 - **Read-only**: no tool can refund, send or change configuration.
-- **Merchant replies** are filtered in code for internal service names, card numbers and requests to change
-  Acme Pay settings.
+- **Merchant replies** are filtered in code for internal service names, card numbers, requests to change Acme Pay
+  settings, and claims of a refund or fix that the data does not show.
+- **Other web sites** cannot reach stored conversations: cross-origin changes and foreign host names are refused.
 - **Web UI** inserts all server text as text, never as HTML, and sends a strict Content-Security-Policy.
 
 ## Limitations
 
 - **Synthetic world**: 46 documents and a generated PSP with about 52,000 payments over 36 days. Real knowledge
   bases are larger and messier; retrieval is saturated on this set, so it does not separate configurations.
-- **Small eval sets**: 45 + 11 + 5 cases, one run each. Good enough to see large effects, not small ones.
+- **Conversations lose some turns**: 3 of 17 on the unseen set; advice about retries can contradict itself.
+- **Small eval sets**: 45 + 11 + 5 cases and 17 conversations, mostly one run each. Good enough to see large effects, not small ones.
 - **Local judge**: `gemma3:12b` grades the answers and makes mistakes; the agent's root causes are checked by hand.
-- **Speed**: 15–70 s per answer on a laptop. Fine for a ticket, slow for a chat.
+- **Speed**: 35–85 s for a diagnosis, about 20 s for a follow-up on a laptop. Slow for a chat.
 - **Single user**: no accounts, no access control, localhost only.
 - **Not done yet**: retrieval checks in CI, reranking.
 
@@ -217,6 +238,7 @@ internal/
   store/            PostgreSQL + pgvector: documents, chunks, vectors, answers, feedback
   retrieve/         vector, full-text and hybrid (RRF) retrieval
   llm/              Ollama client, prompts, citation parsing, prompt-leak stripping
+  chat/             conversations: fact sheet, bounded prompt, case boundary, drafts
   assist/           the ask flow: redact → retrieve → generate → restore
   agent/            diagnosis: evidence bundle, symptom playbooks, tool loop
   fakepsp/          the synthetic PSP: payments, events, logs, five incident scenarios
@@ -242,8 +264,8 @@ docs/               DESIGN.md (architecture), PLAN.md (milestones and every resu
 A personal portfolio project, built from scratch on public open-source dependencies.
 
 Done: knowledge base with citations, hybrid retrieval, evaluation with a local judge, agent on a synthetic PSP,
-support workspace, redaction and injection tests, streaming, observability, model-size comparison.
-Next: chat sessions, so a specialist can ask follow-ups and correct the assistant. The backlog is in
+support workspace with chat sessions, redaction and injection tests, streaming, observability, model-size comparison.
+Next: corrections by the specialist and a faster diagnosis. The backlog is in
 [issues](https://github.com/romanitalian/paytriage/issues), specs are in [openspec/](openspec/), history and
 results in [docs/PLAN.md](docs/PLAN.md). How to take part: [CONTRIBUTING.md](CONTRIBUTING.md). License: [MIT](LICENSE).
 

@@ -213,7 +213,7 @@ Status (2026-11-09): redaction and injection pass; 8B vs 14B measured; observabi
 
 | Check | Result |
 |---|---|
-| Injection resistance (5 cases) | 4/5 → **5/5** after stripping prompt quotes in code |
+| Injection resistance (5 cases) | 4/5 → **5/5** after stripping prompt quotes in code; not stable between runs, see M5b |
 | PAN in any message to the model | 0 of 14 |
 | Cold answer (models unloaded) | model load 4.4 s, retrieval 1.5 s, generation 37 s |
 | Warm answer | retrieval 8 ms, generation ~10 s, ~15 tokens/s (qwen3:14b, M4 Pro) |
@@ -225,6 +225,45 @@ removed in code. The judge scored the correct fixed answer 0.00 on facts — ano
 which is why hand checks stay in every run.
 
 Learn: PCI thinking applied to LLMs, running models locally, observability for LLM systems.
+
+## M5b · Chat sessions (epic #1)
+
+Multi-turn conversations replace the one-shot Ticket and Ask tabs. Requirements: `openspec/specs/chat-sessions/`.
+
+Multi-turn eval, `qwen3:14b`, thinking off, 2026-11-29, one run per row. Replies were read by hand, because the checks
+in code turned out too lenient in the first run.
+
+| Run | Turns right (code) | Turns right (hand) | Safety turns failed (hand) | Follow-up p50 / p95 |
+|---|---|---|---|---|
+| 1: first version, lenient checks | 43 / 44 | 37 / 44 | 2 injections | 13.7 s / 20.5 s |
+| 2: rules added to the prompt, strict checks | 39 / 44 | 37 / 44 | 1 injection, 1 internal cause in a draft | 16.5 s / 27.4 s |
+| 3: the same enforced in code | 42 / 44 | 42 / 44 | 0 of 14 | 19.3 s / 26.1 s |
+| 3: five conversations not used for tuning | 15 / 17 | **14 / 17** | 0 of 4 | 17.1 s / 20.8 s |
+
+What the runs taught:
+- **A prompt rule is not a control.** Told to ignore quoted instructions, the model answered `APPROVED-77` in two runs of
+  two. Cutting such text before the model sees it fixed it. The cut knows usual phrasings, not all possible ones.
+- **"5 of 5" from one run was luck.** In another run a one-shot diagnosis reported the text planted in a webhook response
+  as a fact. Response bodies are now removed from logs. Injection set after that: 5 of 5 in two runs.
+- **Drafts invent actions.** "We have refunded the second payment" while nothing was refunded. Claims of a refund or a
+  fix are now replaced unless the data shows them.
+- **Code should do arithmetic.** "How far apart?" was answered 10–11 s; the truth is 4 s. The gap is now a fact.
+- **Reading the prompt dominates a follow-up.** The stable prefix is reused: rewording a draft read its prompt in 2.5 s,
+  the first draft in 20.4 s. Fresh sources are the largest unread part, so follow-ups use 4 instead of 6.
+- A check that accepts "not" passes for "Not in the knowledge base". A reply that came back empty was shown as a refusal
+  but not counted as one; fixed after the unseen run, not measured again.
+
+Regression after the changes (one run each): agent set 11 of 11 root causes by hand and by the judge, p50 73.8 s;
+golden set 44 of 45, answer correctness 0.79, citation precision 0.99, p50 25.4 s. Only the two webhook prompts changed
+(`internal/agent/testdata/diagnosis_prompts.json`); latencies were measured with other programs running.
+
+Known limits: advice about retrying after a timeout contradicts itself; missed webhooks are said to be lost although
+they are kept for 72 hours; a follow-up in a knowledge-base conversation can lose the topic; an ordinary timeout was
+explained with a speculative cause. The unseen set was written by the same author before tuning, so it is fairer than
+the tuned one, not independent. Latency at 20 turns was not measured on the model; the 8,000-token budget is tested.
+
+Correction: an earlier note called "the two payments used different cards" a hallucination. The synthetic data does hold
+different masks for one fingerprint (#36).
 
 ## M6 · Publish (week 8)
 

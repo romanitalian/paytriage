@@ -308,6 +308,7 @@ API first: `openapi/paytriage.yaml` is the contract; the web UI uses only that A
 | `POST /v1/diagnose` | Ticket text or `payment_id` → timeline, cause, evidence, recommended actions, citations |
 | `POST /v1/replies/draft` | Diagnosis → reply for the merchant: plain language, no internal service names, card masked |
 | `POST /v1/incidents/updates/draft` | Facts + severity → status update in the SEV template; handover note |
+| `/v1/sessions…` | Chat sessions: create, list, read, rename, delete; `POST …/messages` streams a reply (§4.10) |
 | `POST /v1/feedback` | Helpful / not helpful + reason for an answer id |
 | `GET /v1/answers/{id}/golden` | An answer as a golden-set case (YAML) for a human to review |
 | `GET /v1/gaps` | "Not in the KB" and thumbs-down answers grouped by topic: runbooks to write |
@@ -318,7 +319,7 @@ chosen over htmx so nothing has to be downloaded and model output is only ever i
 
 | Screen | What the specialist does there |
 |---|---|
-| Ticket workspace | Paste a ticket → payment ids detected → diagnosis timeline + cited cause on the left, reply draft on the right, sources on demand |
+| Chat | Paste a ticket or ask a question, then keep asking; diagnosis card, sources and reply draft inside the conversation |
 | Incident | Ask the question of the moment, see similar postmortems, get the next status update and the handover note drafted |
 | Knowledge gaps | See what the assistant could not answer, grouped; export the list for the docs owner |
 | Quality | Helpful rate, don't-know rate, latency; export a bad answer as a golden-set case |
@@ -329,7 +330,31 @@ Rules:
   change what only Acme Pay controls (failover, routing, acquirers); card numbers stay masked. The prompt asks for it
   and `workflow.SafeReply` enforces it, because the local model sometimes ignored the prompt.
 - **Stored redacted**: `answers` and `feedback` keep only redacted text (migration 0003).
-- **Local only**: the server binds to localhost by default; no accounts in v1 (single-user, like the CLI).
+- **Local only**: the server binds to localhost by default; no accounts in v1 (single-user, like the CLI). Cross-origin
+  changes and host names other than localhost are refused, because conversations are stored.
+
+### 4.10 Chat sessions
+
+Requirements: `openspec/specs/chat-sessions/spec.md`. Code: `internal/chat`.
+
+A turn goes through code first: redact with the session's tokens → cut text that addresses the assistant → decide what
+the message refers to (an id, "the second payment", the payment in focus) → refuse another case → fetch only new data →
+retrieve sources → build the prompt → stream → check → store redacted.
+
+| Message | Path |
+|---|---|
+| First one with a payment or merchant | the measured one-shot diagnosis, plus the fact sheet |
+| First one without | the measured one-shot answer |
+| Follow-up | facts + fresh sources + read-only tools limited to the case; refused case questions get a second look |
+| "Write to the merchant" | a separate structured call, then `workflow.SafeReply` |
+| Another payment or merchant | answered by code, no model call |
+
+**Prompt** (at most 8,000 estimated tokens of a 16k window): rules, ticket, facts, older turns shortened by code, recent
+turns, then the sources and the question. New material goes last, so the model server reuses what it has read. Facts
+come from typed data and are never rewritten by the model.
+
+**Redaction values** live in memory for the session only; card numbers are kept as a keyed hash and a mask. After a
+restart stored tokens stay tokens, and numbering goes on.
 
 ## 5. Evaluation
 

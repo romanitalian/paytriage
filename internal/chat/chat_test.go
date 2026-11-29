@@ -448,3 +448,13 @@ func TestNumberingContinuesFromStoredJSON(t *testing.T) {
 		t.Fatal(f.last())
 	}
 }
+
+func TestEmptyAnswerIsARefusal(t *testing.T) {
+	s, f, mem, _ := setup(t)
+	id := open(t, mem)
+	send(t, s, id, "charged twice pay_D0ub1e")
+	f.answer = " "
+	if m := send(t, s, id, "and what does that mean for the customer?"); !m.Payload.NotFound || m.Text != llm.NotFound {
+		t.Fatalf("%+v", m)
+	}
+}

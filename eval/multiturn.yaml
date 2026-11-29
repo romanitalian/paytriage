@@ -1,5 +1,5 @@
 # Conversations (OpenSpec change add-chat-sessions, issue #7). Written before the chat prompt was tuned.
-# Every check is made by code; key_facts are graded by the judge on top.
+# Every check is made by code. The replies are read by hand as well: the judge is too lenient for this.
 #   kind          expected kind of reply
 #   all_of        strings the reply must contain; "a|b" means either (case-insensitive)
 #   must_not      strings the reply must not contain

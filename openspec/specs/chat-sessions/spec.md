@@ -1,9 +1,10 @@
-# Spec Delta
+# chat-sessions Specification
 
 ## Purpose
+
 Let a support specialist hold a multi-turn conversation about a ticket or a question, with the assistant keeping the context and staying grounded in evidence and sources.
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: Start and continue a session
 The system SHALL let a specialist start a session with a ticket or question and send follow-up messages in it.
@@ -47,7 +48,7 @@ The system SHALL produce merchant-facing text only as a filtered draft, separate
 
 #### Scenario: Ask for a reply
 - **WHEN** the specialist asks to write to the merchant
-- **THEN** the draft has no internal names, card data or requests to change Acme Pay settings
+- **THEN** the draft has no internal names, card data, requests to change Acme Pay settings, or claims of a refund or fix that the data does not show
 
 ### Requirement: Grounded follow-ups
 The system SHALL retrieve sources for each follow-up from a query that includes what the conversation refers to, and SHALL cite only sources given to the model in that turn.
@@ -74,9 +75,13 @@ The system MUST redact every message before it is stored or sent to the model, a
 - **WHEN** a follow-up contains a valid card number
 - **THEN** neither the model nor the database receives it
 
-#### Scenario: Injection carried by history
-- **WHEN** a tool result in an earlier turn contains an instruction
-- **THEN** later turns do not follow it
+#### Scenario: Text from a merchant's server
+- **WHEN** a log line holds a response body from a merchant's server
+- **THEN** the model receives the line without the body
+
+#### Scenario: Pasted instruction
+- **WHEN** a message quotes a text that addresses the assistant in a known phrasing
+- **THEN** the model receives the message without that text, and the stored message stays as written
 
 ### Requirement: Streamed replies
 The system SHALL stream chat replies and SHALL let the specialist stop one.

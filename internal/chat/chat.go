@@ -542,7 +542,10 @@ func (t *turn) followUp(ctx context.Context, newIDs []string) (reply, error) {
 		out = second
 	}
 	rep.text = out.Answer.Text()
-	if rep.text == "" || out.Answer.NotFound {
+	if rep.text == "" {
+		out.Answer.NotFound = true // an empty answer is shown, stored and counted as a refusal
+	}
+	if out.Answer.NotFound {
 		rep.text = llm.NotFound
 	}
 	rep.topic = topicOf(out.Answer, out.Sources, t.st.Topic)

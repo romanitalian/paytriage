@@ -72,7 +72,8 @@ func (a *Agent) Converse(ctx context.Context, r *redact.Redactor, msgs []llm.Mes
 		}
 		tools := Tools
 		if rep.Rounds >= converseRounds {
-			tools = nil // answer with what there is
+			tools = nil
+			msgs = append(msgs, llm.Message{Role: "user", Content: "Stop calling tools. Answer the question now with what you have."})
 		}
 		msg, _, err := a.LLM.ChatToolsStream(ctx, msgs, tools, h.OnPartial)
 		if err != nil {

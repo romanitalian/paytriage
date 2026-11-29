@@ -25,7 +25,7 @@
 
 ## 5. Quality and safety
 
-- [ ] 5.1 Multi-turn eval set: context kept, entity switch, another case, not in the knowledge base
-- [ ] 5.2 Injection and card-data cases across turns
-- [ ] 5.3 Spans per turn without message text; context size and latency on the dashboard
-- [ ] 5.4 Results table and documentation
+- [x] 5.1 Multi-turn eval set: context kept, entity switch, another case, not in the knowledge base
+- [x] 5.2 Injection and card-data cases across turns
+- [x] 5.3 Spans per turn without message text; context size and latency on the dashboard
+- [x] 5.4 Results table and documentation

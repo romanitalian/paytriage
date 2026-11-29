@@ -37,7 +37,8 @@ prompt takes 29.7 of 39.4 seconds.
 ## Risks / Trade-offs
 
 - Shortened turns can drop a decisive fact → the fact sheet is built from tool data by code, never summarized.
-- History is a new injection channel → history is wrapped as untrusted data; multi-turn injection cases in evals.
+- History is a new injection channel → text that addresses the assistant is cut from what specialists paste, and
+  response bodies of merchants' servers are cut from logs. Asking the model to ignore them failed in measured runs.
 - An early wrong diagnosis can anchor later turns → facts come before history; corrections follow in
   `add-answer-corrections`.
 - Latency grows with history → token budget, measured per turn in traces.
