@@ -109,3 +109,40 @@ func TestSafeReplyHidesInternalCauses(t *testing.T) {
 		t.Fatalf("a cause on the merchant's side stays: %q", out)
 	}
 }
+
+func TestSafeReplyKeepsTrueSentencesTrue(t *testing.T) {
+	for _, s := range []string{
+		"You may retry the payment, as the acquirer's latency has returned to normal.",
+		"Your webhook endpoint has been returning 502 errors since October 20, causing a retry storm that filled our delivery queue.",
+		"We're seeing 502 errors from your webhook endpoint since October 20, causing a retry storm.",
+	} {
+		if got, changed := SafeReply(s, false); got != s {
+			t.Errorf("%q became %q %v", s, got, changed)
+		}
+	}
+	if got, _ := SafeReply("The money has been returned to the customer.", false); strings.Contains(got, "returned") {
+		t.Error(got)
+	}
+}
+
+func TestSafeReplyDoesNotSendTheMerchantToFixAcmePay(t *testing.T) {
+	for _, s := range []string{
+		"You should fix the certificate issue and run the card-updater job manually.",
+		"Please monitor the acquirer's status-poller logs for further issues.",
+		"Monitor the acquirer's logs for any further maintenance or latency issues.",
+	} {
+		if got, _ := SafeReply(s, false); got != strings.TrimSpace(handledByUs) && got != strings.TrimSpace(causeHidden) {
+			t.Errorf("%q became %q", s, got)
+		}
+	}
+}
+
+func TestSafeReplyHidesTheCauseBehindAnInternalName(t *testing.T) {
+	got, _ := SafeReply("The card-updater job was unable to update the card due to an expired certificate.", false)
+	if got != strings.TrimSpace(causeHidden) {
+		t.Error(got)
+	}
+	if got, _ := SafeReply("This makes the webhook dispatcher retry.", false); strings.Contains(got, "dispatcher") || strings.Contains(got, "webhook our") {
+		t.Error(got)
+	}
+}

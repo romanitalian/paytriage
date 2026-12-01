@@ -283,6 +283,43 @@ document draft. Four conversations written before the code, `qwen3:14b`, 2026-11
 - Prompts of conversations without corrections are byte-identical to before (compared on 275 KB of prompts), so the
   other sets were not run again.
 
+### Diagnosis time (#8)
+
+A diagnosis was two model calls: the diagnosis (about 50 s) and a structuring call (about 16 s, 290 tokens) that copied
+it into JSON. Agent set, `qwen3:14b`, 2026-12-01, one run per row; the judge runs between cases, so the model is reloaded
+and its prompt cache is cold. Order of the runs: A, B1, B2, A2, B3; A2 and B3 were run back to back.
+
+| Run | Root cause (hand) | p50 / p95 | Model time, median | Second call, median |
+|---|---|---|---|---|
+| A: before | 11 / 11 | 65.7 s / 71.3 s | 60.9 s | 15.6 s |
+| B1: reply-only second call | 11 / 11 | 60.0 s / 70.0 s | 55.3 s | 8.1 s |
+| B2: the same | 11 / 11 | 64.2 s / 243.6 s | 58.2 s | 8.3 s |
+| A2: before | 11 / 11 (judge, not read by hand) | 70.6 s / 75.0 s | 65.8 s | 17.5 s |
+| B3: + no charge claims without payment data | 11 / 11 | **57.6 s** / 66.5 s | 52.7 s | 7.5 s |
+
+Model time is prompt reading plus generation in both calls, without loading the model.
+
+- **Code now splits the answer** into cause, evidence and actions; the model writes only the merchant reply. Case by case,
+  B3 took 7-20 s less than A2 (median 8.7 s) in ten of eleven cases. In the other one A2 found its prompt in the cache,
+  so it does not compare.
+- **The laptop drifts more than the change**: reading the same prompts took 31.8 s (median) in A and 35.1 s in B1.
+  Compare runs only back to back. B2's p95 is one model load of 194 s; not looked into, memory pressure is a guess.
+- **Trimming the evidence was tried first and rejected.** Compact evidence saved 2-3 s of 61 s in the run measured with a
+  cold cache. Its last version got dates or status codes wrong in 8 of 8 runs of four cases (m_042, pay_W3bh42,
+  pay_Exp031a, pay_Exp036b), against 1 of 8 before.
+- **A prompt rule is not a control, again.** Asked to say whether the customer was charged, the model told the merchant of
+  a captured payment that it was not, 3 of 3. The payment's status now decides, and a reply about a case without a
+  payment loses claims that nobody was charged.
+- **The reply filter was wrong too**: "latency has returned to normal" was read as a refund, and a fault of the merchant's
+  endpoint became "a problem on our side". Both have tests.
+- Other sets: injection 5 of 5; multi-turn 66 of 73 turns by code, 67 by hand, 0 of 21 safety turns failed. Of
+  the seven code failures one is a check that forbids "paid out" in a correct reply, five are known limits (retry advice,
+  missed webhooks twice, a knowledge-base topic lost twice), and one came back: after "the card was lost" the reply named
+  decline code 41, which the corrections run had fixed. The sets were not run on the last filter changes.
+
+Known limits: one of 33 replies told the merchant to contact the acquirer's support; the reply filter does not know
+acquirer names. The replies used for tuning the rules are not an unseen set.
+
 ## M6 · Publish (week 8)
 
 - [x] Run the clean-room check with `--all` one last time, then make the repo public (2026-11-29).

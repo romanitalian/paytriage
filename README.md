@@ -154,6 +154,7 @@ root cause checked by hand):
 | Model fetches everything itself | 7 / 11 | 70 s |
 | Evidence bundle fetched by code | 8 / 11 | 53 s |
 | + symptom playbooks, `qwen3:14b` | **11 / 11** | 66 s |
+| + the model writes only the merchant reply, not the JSON copy | **11 / 11** | 58–64 s (three runs; 66 and 71 s without it the same day) |
 | Evidence bundle, `qwen3:8b` | 6 / 11 | 49 s |
 
 **Conversations** (multi-turn set, `qwen3:14b`, one run, replies read by hand):
@@ -194,7 +195,7 @@ open http://127.0.0.1:3030 # Grafana: the paytriage dashboard opens first
 ```
 
 - **Traces** show where a request's time goes: retrieval (milliseconds), each model call with tokens,
-  tokens/s, load and prompt-reading time, the agent's evidence and playbooks, the structuring call.
+  tokens/s, load and prompt-reading time, the agent's evidence and playbooks, the merchant reply call.
   Any target can be traced: `make eval-agent OBS=1`.
 - **Logs** carry the trace id; from a trace you open its logs, and from a log line its trace.
 - **Metrics** cover the API, the local model, the agent and answer quality ("not in the knowledge base"

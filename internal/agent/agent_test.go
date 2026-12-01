@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -152,5 +153,56 @@ func TestLive(t *testing.T) {
 	low := strings.ToLower(d.Text + d.Structured.RootCause)
 	if !strings.Contains(low, "kestrel") || (!strings.Contains(low, "timeout") && !strings.Contains(low, "91")) {
 		t.Fatal("diagnosis does not name the kestrel timeout")
+	}
+}
+
+func TestChargesComeFromTheData(t *testing.T) {
+	got := charges([]fakepsp.Payment{{ID: "pay_a", Status: "captured"}, {ID: "pay_b", Status: "declined"}, {ID: "pay_c", Status: "abandoned"}, {ID: "pay_d", Status: "refunded"}, {ID: "pay_e", Status: "authorized"}})
+	for _, want := range []string{"pay_a: the customer was charged\n", "pay_b: the customer was not charged\n", "pay_c: the customer was not charged\n", "pay_d: the customer was charged and refunded\n", "pay_e: the amount is reserved"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("%q missing in %s", want, got)
+		}
+	}
+	if got := charges(nil); !strings.Contains(got, "not known") {
+		t.Error(got)
+	}
+}
+
+func TestParsedAnswerLeavesOnlyTheReplyToTheModel(t *testing.T) {
+	var sent string
+	answer := `{"merchant_reply":"The customer was charged."}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		sent = string(b)
+		_ = json.NewEncoder(w).Encode(map[string]any{"message": map[string]any{"role": "assistant", "content": answer}})
+	}))
+	defer srv.Close()
+	c := llm.NewClient()
+	c.BaseURL = srv.URL
+	a := &Agent{LLM: c}
+
+	st, err := a.structure(context.Background(), "Cause: c.\nEvidence:\n- e.\nWhat to do:\n1. w.", []fakepsp.Payment{{ID: "pay_W3bh42", Status: "captured"}})
+	if err != nil || st.RootCause != "c." || st.Evidence[0] != "e." || st.Actions[0] != "w." || st.MerchantReply != "The customer was charged." {
+		t.Fatalf("%v %+v", err, st)
+	}
+	if strings.Contains(sent, "root_cause") || !strings.Contains(sent, "pay_W3bh42: the customer was charged") {
+		t.Fatal(sent)
+	}
+
+	answer = `{"root_cause":"r","evidence":["e"],"actions":["a"],"merchant_reply":"m"}`
+	if st, err = a.structure(context.Background(), "No format here.", nil); err != nil || st.RootCause != "r" || !strings.Contains(sent, "root_cause") {
+		t.Fatalf("fallback: %v %+v", err, st)
+	}
+}
+
+func TestNoChargeClaimsWithoutPaymentData(t *testing.T) {
+	keep := "Please update your CSP to allow `acs.arcway.example`. Some customers report being charged twice."
+	for _, claim := range []string{" We are not aware of any charges being processed at this time.", " Customers were not charged.", " The customer wasn't charged."} {
+		if got := dropChargeClaims(keep + claim); got != keep {
+			t.Errorf("%q: got %q", claim, got)
+		}
+	}
+	if got := dropChargeClaims("If so, refund the customer who has been charged."); got == "" {
+		t.Error("a sentence that claims nothing was dropped")
 	}
 }

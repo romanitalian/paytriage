@@ -221,7 +221,7 @@ func (a *Agent) DiagnoseWith(ctx context.Context, r *redact.Redactor, question s
 	d.Answer = llm.Parse(final, d.Sources)
 	d.Text = r.Restore(d.Answer.Text())
 	// Structured from the redacted text: the restored one holds emails and phones the model must not see.
-	st, err := a.structure(ctx, d.Answer.Text())
+	st, err := a.structure(ctx, d.Answer.Text(), d.Evidence.Payments)
 	if err != nil {
 		return d, err
 	}
@@ -491,7 +491,15 @@ var structSchema = map[string]any{
 
 const structSystem = `You turn a payment diagnosis written for support staff into JSON.
 root_cause: one sentence. evidence: short data points. actions: short steps for Acme Pay staff.
-merchant_reply: a short, polite reply Acme Pay support can send to the merchant, in plain language:
+` + replyRules
+
+const replySystem = `You write the reply to the merchant from a payment diagnosis written for support staff, as JSON.
+` + replyRules + `
+At most five sentences, no greeting and no signature. Say whether the customer was charged only as the CHARGES lines say.
+For a problem on Acme Pay's side say only that it is on our side and we are working on it: no certificates, jobs, queues
+or acquirer names. When the cause is on the merchant's side, do not say that Acme Pay is fixing it. The steps in the diagnosis are planned, not done: never say that something was refunded or fixed.`
+
+const replyRules = `merchant_reply: a short, polite reply Acme Pay support can send to the merchant, in plain language:
 what happened to the payment, whether the customer was charged, and what the merchant or their customer can do
 (for example retry the payment, ask the customer to use another card, fix their own endpoint or page).
 The merchant cannot change Acme Pay's routing, failover, acquirers, timeouts or card updater — never ask them to;
@@ -499,12 +507,69 @@ if the fix is on Acme Pay's side, say Acme Pay is handling it. Never mention int
 gateway, dispatcher, status-poller, card-updater), internal ids other than the payment id, or full card numbers.
 Use only facts in the diagnosis.`
 
-func (a *Agent) structure(ctx context.Context, text string) (Structured, error) {
+var replySchema = map[string]any{
+	"type":       "object",
+	"properties": map[string]any{"merchant_reply": map[string]any{"type": "string"}},
+	"required":   []string{"merchant_reply"},
+}
+
+// structure turns the diagnosis into fields. Code splits the parts the model already wrote; the model writes only what
+// is new, the merchant reply: a local model copies text into JSON at about 21 tokens a second.
+func (a *Agent) structure(ctx context.Context, text string, payments []fakepsp.Payment) (Structured, error) {
 	ctx, span := telemetry.Start(ctx, "agent.structure")
 	defer span.End()
-	var st Structured
-	_, err := a.LLM.JSON(ctx, structSystem, "DIAGNOSIS:\n"+text, structSchema, &st)
+	st, ok := sections(text)
+	span.SetAttributes(attribute.Bool("agent.sections_parsed", ok))
+	if !ok {
+		_, err := a.LLM.JSON(ctx, structSystem, "DIAGNOSIS:\n"+text, structSchema, &st)
+		return st, err
+	}
+	var reply struct {
+		MerchantReply string `json:"merchant_reply"`
+	}
+	_, err := a.LLM.JSON(ctx, replySystem, "DIAGNOSIS:\n"+text+"\n\n"+charges(payments), replySchema, &reply)
+	st.MerchantReply = reply.MerchantReply
+	if len(payments) == 0 {
+		st.MerchantReply = dropChargeClaims(st.MerchantReply)
+	}
 	return st, err
+}
+
+var (
+	replySentence = regexp.MustCompile(`[^.!?]+[.!?]*`)
+	chargeClaim   = regexp.MustCompile(`(?i)\bnot aware of any charges?\b|\bno charges?\b|\b(was|were|been|is|are)(n't| not) (been )?charged\b`)
+)
+
+// dropChargeClaims removes "nobody was charged" from a reply about a case without payment data: nothing shows it.
+func dropChargeClaims(reply string) string {
+	return strings.TrimSpace(replySentence.ReplaceAllStringFunc(reply, func(s string) string {
+		if chargeClaim.MatchString(s) {
+			return ""
+		}
+		return s
+	}))
+}
+
+// charges tells the model which payments took money. The diagnosis often does not say, and the model then told a merchant
+// that a captured payment was not charged.
+func charges(payments []fakepsp.Payment) string {
+	if len(payments) == 0 {
+		return "CHARGES: not known. Do not say whether customers were charged."
+	}
+	lines := []string{"CHARGES (from the data):"}
+	for _, p := range payments {
+		what := "the customer was not charged"
+		switch p.Status {
+		case "captured":
+			what = "the customer was charged"
+		case "refunded":
+			what = "the customer was charged and refunded"
+		case "authorized":
+			what = "the amount is reserved, the customer was not charged yet"
+		}
+		lines = append(lines, "- "+p.ID+": "+what)
+	}
+	return strings.Join(lines, "\n")
 }
 
 func truncate(s string, n int) string {

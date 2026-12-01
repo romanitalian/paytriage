@@ -255,7 +255,7 @@ Three signals, linked to each other, all local (`make obs-up`, then `make serve-
 
 **Spans.** `POST /v1/…` (named after the route) → `assist.ask` or `agent.diagnose` →
 `retrieve` (`retrieve.vector`, `retrieve.fulltext`, `retrieve.fuse`), `llm.chat`, `agent.evidence`
-(one event per auto-fetched tool and the matched playbooks), `agent.tool`, `agent.structure`; evals add
+(one event per auto-fetched tool and the matched playbooks), `agent.tool`, `agent.structure` (the merchant reply; `agent.sections_parsed` says whether code split the answer); evals add
 `eval.run`, `eval.case`, `judge.grade`, `judge.root_cause`. `llm.chat` follows the GenAI conventions
 (`gen_ai.request.model`, `gen_ai.usage.input_tokens` / `output_tokens`) plus load time, prompt-reading time
 and tokens/s. Tempo turns spans into per-step latency metrics (`traces_spanmetrics_*`) for the dashboard.

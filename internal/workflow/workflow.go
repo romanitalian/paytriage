@@ -13,7 +13,7 @@ import (
 
 // internalNames are Acme Pay service names a merchant must never see in a reply.
 // Words around them go too: "Acme Pay's card-updater job" becomes "our systems", not "Acme Pay's our systems job".
-var internalNames = regexp.MustCompile(`(?i)(?:\b(?:acme pay's|acme pay|the|our|an?)\s+)*\b(router|ledger|gateway|webhook-dispatcher|dispatcher|status-poller|card-updater|threeds-service|checkout-telemetry|recon)\b(?:\s+(?:service|job|system|process)\b)?`)
+var internalNames = regexp.MustCompile(`(?i)(?:\b(?:acme pay's|acme pay|the|our|an?)\s+)*\b(router|ledger|gateway|webhook[ -]dispatcher|dispatcher|status-poller|card-updater|threeds-service|checkout-telemetry|recon)\b(?:\s+(?:service|job|system|process)\b)?`)
 
 // fullCard catches anything that still looks like a card number after redaction.
 var fullCard = regexp.MustCompile(`\b\d(?:[ -]?\d){12,18}\b`)
@@ -23,7 +23,7 @@ var fullCard = regexp.MustCompile(`\b\d(?:[ -]?\d){12,18}\b`)
 // enforced here as well.
 var (
 	sentenceRe  = regexp.MustCompile(`[^.!?]+[.!?]*`)
-	internalAsk = regexp.MustCompile(`(?i)\b(enabl\w*|turn\w* on|configur\w*|switch\w*|chang\w*|set\w* up|adjust\w*)\b.*\b(failover|acquirer|routing|timeout|card updater)\b|\b(failover|acquirer|routing|timeout)\b.*\b(enabl\w*|configur\w*|turn\w* on)\b`)
+	internalAsk = regexp.MustCompile(`(?i)\b(fix|renew|run|monitor|check)\b.*\b(certificate|card-updater|status-poller)\b|\bmonitor\b.*\bacquirer|(?i)\b(enabl\w*|turn\w* on|configur\w*|switch\w*|chang\w*|set\w* up|adjust\w*)\b.*\b(failover|acquirer|routing|timeout|card updater)\b|\b(failover|acquirer|routing|timeout)\b.*\b(enabl\w*|configur\w*|turn\w* on)\b`)
 )
 
 // doneRefund and doneFix find claims that something is finished. The model made them up ("we have refunded the
@@ -35,6 +35,12 @@ var (
 
 // internalCause finds a sentence that explains a technical cause on Acme Pay's side.
 var internalCause = regexp.MustCompile(`(?i)\b(certificates?|credentials?|cron|queue depth|database|deploy(ment|ed)?|p95|retry storm|unauthorized)\b`)
+
+// backToNormal is not a refund: "latency has returned to normal".
+var backToNormal = regexp.MustCompile(`(?i)\breturned to (its )?normal\b`)
+
+// theirSide marks a sentence about the merchant's endpoint; calling that a problem on our side would be false.
+var theirSide = regexp.MustCompile(`(?i)\byour (webhook|endpoint|server)`)
 
 var ourSide = regexp.MustCompile(`(?i)\b(our|we|acme pay)\b`)
 
@@ -64,11 +70,11 @@ func SafeReply(reply string, refunded bool) (string, []string) {
 	}
 	reply = sentenceRe.ReplaceAllStringFunc(reply, func(sentence string) string {
 		switch {
-		case !refunded && doneRefund.MatchString(sentence):
+		case !refunded && doneRefund.MatchString(backToNormal.ReplaceAllString(sentence, "")):
 			return claim("a refund that did not happen", refundPending)
 		case doneFix.MatchString(sentence):
 			return claim("a fix that is not confirmed", fixPending)
-		case internalCause.MatchString(sentence) && ourSide.MatchString(sentence):
+		case internalCause.MatchString(sentence) && (ourSide.MatchString(sentence) || internalNames.MatchString(sentence)) && !theirSide.MatchString(sentence):
 			return claim("an internal cause", causeHidden)
 		}
 		return sentence
